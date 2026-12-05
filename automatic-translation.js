@@ -7,6 +7,7 @@ function createMarinaraAutomaticTranslation({
   translate,
   gameSource,
   createSplitPreparation,
+  onSplitPreview,
 }) {
   const leases = new Map();
   const attempts = new Map();
@@ -170,7 +171,7 @@ function createMarinaraAutomaticTranslation({
   // A split run belongs to exactly one ordinary RP reply. Unsupported or
   // ambiguous events fall back to the existing final-source translation.
   const setupSplit = async (run) => {
-    if (!createSplitPreparation || typeof MARINARA_SPLIT_TRANSLATION === "undefined" ||
+    if (!createSplitPreparation || typeof marinara.estimateTextTokens !== "function" || typeof MARINARA_SPLIT_TRANSLATION === "undefined" ||
         typeof MARINARA_SPLIT_WORKER === "undefined" || typeof MARINARA_SPLIT_THINKING === "undefined") return;
     const { lease, input } = run;
     const meta = parse(lease.chat.metadata);
@@ -213,7 +214,8 @@ function createMarinaraAutomaticTranslation({
         provider: "ai", connectionId: meta.translationConnectionId,
       });
       run.splitRouting = routing;
-      run.split = MARINARA_SPLIT_WORKER.createSplitTranslation(cfg, createSplitPreparation(run), continuation, routing);
+      run.split = MARINARA_SPLIT_WORKER.createSplitTranslation(cfg, createSplitPreparation(run), continuation, routing,
+        () => onSplitPreview?.(run));
       run.splitFilter = MARINARA_SPLIT_THINKING.createInlineThinkingStreamFilter(tags);
       run.afterProcessing = true; // canonical source is mandatory for split-enabled RP.
       splitRuns.set(lease.chatId, run);
@@ -225,6 +227,7 @@ function createMarinaraAutomaticTranslation({
     run.split?.cancel();
     run.split = undefined;
     run.splitCandidate = undefined;
+    onSplitPreview?.(run);
   };
   const eligibleSplitMessage = (run, candidate) => {
     const expected = run.splitExpected;
@@ -455,7 +458,11 @@ function createMarinaraAutomaticTranslation({
         } else if (event.type === "content_replace" || event.type === "text_rewrite") {
           // Stop speculative cuts at a rollback/rewrite. The final worker only
           // reuses exact, unambiguous spans of the persisted canonical reply.
-          if (run.splitSawTokens) run.split.seal();
+          if (run.splitSawTokens) {
+            run.split.seal();
+            run.splitPreviewHidden = true;
+            onSplitPreview?.(run);
+          }
           run.splitFilter.reset();
         } else if (event.type === "group_turn" || event.type === "generation_discarded") {
           discardSplit(run);
@@ -474,7 +481,9 @@ function createMarinaraAutomaticTranslation({
               (run.splitCandidate && run.splitCandidate !== `${run.lease.chatId}:${key}`)) discardSplit(run);
           else {
             run.splitCandidate = `${run.lease.chatId}:${key}`;
+            run.splitMessageId = message.id;
             run.split.seal();
+            onSplitPreview?.(run);
           }
         }
         run.messages.set(key, message);

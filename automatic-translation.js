@@ -8,6 +8,7 @@ function createMarinaraAutomaticTranslation({
   gameSource,
   createSplitPreparation,
   onSplitPreview,
+  onPartialRows,
 }) {
   const leases = new Map();
   const attempts = new Map();
@@ -15,6 +16,14 @@ function createMarinaraAutomaticTranslation({
   const gates = new Map();
   const messageOwners = new Map();
   const splitRuns = new Map();
+  const retryRuns = new Map();
+  const notifyPartial = (chatId, rows, kind = 'observed') => {
+    try { onPartialRows?.(chatId, rows, kind); } catch { /* UI is optional. */ }
+  };
+  const cancelRetry = chatId => {
+    const run = retryRuns.get(chatId);
+    if (run) run.controller.abort();
+  };
   let abort = new AbortController();
   let stopped = false;
   let initialized = false;
@@ -203,7 +212,7 @@ function createMarinaraAutomaticTranslation({
         const target = rows.find(m => m.id === targetId && m.role === "assistant");
         if (!target) return;
         const old = await readSwipe(lease.chatId, target, lease.headers);
-        if (!old || typeof old.content !== "string") return;
+        if (!old || typeof old.content !== "string" || typeof old._translationSwipeId !== "string" || !old._translationSwipeId) return;
         run.splitExpected = old;
         const historyIndex = run.splitHistory.findIndex(row => row.id === targetId);
         if (historyIndex < 0) return;
@@ -220,6 +229,8 @@ function createMarinaraAutomaticTranslation({
       const routing = MARINARA_SPLIT_WORKER.modelSwitchPlan(meta, {
         provider: "ai", connectionId: meta.translationConnectionId,
       });
+      if (continuation) continuation.connectionId = await MARINARA_SPLIT_WORKER.inheritedTranslationConnection(run.splitExpected, parse(run.splitExpected.extra), routing);
+      if (stopped || !lease.enabled || run.splitSuperseded || splitRuns.get(lease.chatId) !== run) return;
       run.splitRouting = routing;
       const prepare = createSplitPreparation(run);
       let preparation;
@@ -289,7 +300,7 @@ function createMarinaraAutomaticTranslation({
     const pendingEntry = {};
     const split = run.splitCandidate === key ? run.split : undefined;
     if (split) {
-      if (extra.postProcessingPending || (run.input.continueMessageId && run.splitExpected?._translationSwipeId !== message._translationSwipeId)) return null;
+      if (typeof message._translationSwipeId !== 'string' || !message._translationSwipeId || extra.postProcessingPending || (run.input.continueMessageId && run.splitExpected?._translationSwipeId !== message._translationSwipeId)) return null;
       pendingEntry.split = true;
     }
 
@@ -315,13 +326,14 @@ function createMarinaraAutomaticTranslation({
       if (stopped || run.cancelled || run.splitSuperseded || split?.cancelled() ||
           !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       let result;
+      let selectedConnection = splitResult?.lastConnectionId;
       if (splitResult) result = { translatedText: splitResult.translation };
       else if (split) {
         const session = await run.splitPrepare();
         if (!session) throw new Error("분할 번역 참고 정보를 준비하지 못했습니다.");
         if (stopped || run.cancelled || run.splitSuperseded || split.cancelled() || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
-        result = { translatedText: await session.translate(source, run.abort.signal,
-          MARINARA_SPLIT_WORKER.selectTranslationConnection(run.splitRouting, source)) };
+        selectedConnection = MARINARA_SPLIT_WORKER.selectTranslationConnection(run.splitRouting, source);
+        result = { translatedText: await session.translate(source, run.abort.signal, selectedConnection) };
       } else result = await translate(
         {
           chatId: run.lease.chatId,
@@ -352,11 +364,14 @@ function createMarinaraAutomaticTranslation({
       if (final && current.content !== message.content) return null;
       if (stopped || run.cancelled || run.splitSuperseded || split?.cancelled() ||
           !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
+      const statePatch = split && result.translatedText !== undefined
+        ? await MARINARA_SPLIT_WORKER.translationModelStatePatch(message, extra, selectedConnection) : {};
       if (split) {
         const latest = await readSwipe(run.lease.chatId, current, run.lease.headers);
         const latestExtra = parse(latest?.extra);
         if (!latest || latest.content !== source || latest._translationSwipeId !== message._translationSwipeId || latestExtra.translationHidden === true || latestExtra.hiddenFromUser === true ||
-            latestExtra.commandOnly === true || latestExtra.postProcessingPending || stopped || run.cancelled || run.splitSuperseded ||
+            latestExtra.commandOnly === true || latestExtra.postProcessingPending ||
+            (latestExtra.translationSource === source && typeof latestExtra.translation === 'string' && latestExtra.translation.trim()) || stopped || run.cancelled || run.splitSuperseded ||
             split.cancelled() || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       }
       const saved = await json(
@@ -364,10 +379,11 @@ function createMarinaraAutomaticTranslation({
         run.lease.headers,
         "PATCH",
         splitResult && result.translatedText === undefined
-          ? { mallangPartialTranslation: { source, chunks: splitResult.chunks } }
+          ? { mallangPartialTranslation: { source, chunks: splitResult.chunks, targetLanguage: pendingEntry.targetLanguage } }
           : { translation: result.translatedText, translationSource: source, translationHidden: false,
-              ...(splitResult ? { mallangPartialTranslation: null } : {}) },
+              ...(split ? { mallangPartialTranslation: null, ...statePatch } : {}) },
       );
+      if (split) notifyPartial(run.lease.chatId, [saved]);
       return { ...saved, role: "assistant", id: message.id, content: current.content };
     };
     state.promise = Promise.resolve(completed?.promise)
@@ -642,8 +658,76 @@ function createMarinaraAutomaticTranslation({
     }
     return false;
   };
+  // The retry control supplies an explicit message id, swipe index and source.
+  // Never infer message identity from /api/translate's unscoped text.
+  const retryPartial = async (chatId, messageId, swipeIndex, source) => {
+    await ready;
+    if (stopped || !createSplitPreparation || typeof marinara.estimateTextTokens !== "function" ||
+        typeof MARINARA_SPLIT_WORKER === "undefined" || retryRuns.has(chatId) ||
+        leases.has(chatId) || splitRuns.has(chatId)) throw new Error("현재 채팅의 다른 작업이 끝난 뒤 재시도하세요.");
+    const controller = new AbortController();
+    const run = { controller, messageId, source };
+    retryRuns.set(chatId, run);
+    const valid = () => !stopped && !controller.signal.aborted && retryRuns.get(chatId) === run &&
+      !leases.has(chatId) && !splitRuns.has(chatId);
+    try {
+      const headers = metadataHeaders();
+      const chat = await json(chatUrl(chatId), headers);
+      const meta = parse(chat.metadata);
+      if (meta.translationProvider !== "ai" || !meta.translationConnectionId || chat.mode !== "roleplay")
+        throw new Error("AI 번역 연결이 설정된 RP 채팅에서 재시도할 수 있습니다.");
+      const targetLanguage = meta.translationOutputTargetLang?.trim() || meta.translationTargetLang?.trim() || "en";
+      run.targetLanguage = targetLanguage;
+      const status = await json("/api/generate/status/" + encodeURIComponent(chatId), headers);
+      if (status.active || status.translating || !valid()) throw new Error("현재 채팅의 생성·번역이 끝난 뒤 재시도하세요.");
+      const rows = await messageRows(chatId, headers);
+      const index = rows.findIndex(row => row.id === messageId);
+      if (index < 0 || (rows[index].activeSwipeIndex ?? 0) !== swipeIndex) throw new Error("스와이프가 변경되었습니다.");
+      const message = await readSwipe(chatId, rows[index], headers);
+      const extra = parse(message?.extra);
+      if (!message || message.content !== source || typeof message._translationSwipeId !== "string" || !message._translationSwipeId)
+        throw new Error("번역 대상 원문이 변경되었습니다.");
+      const partial = MARINARA_SPLIT_WORKER.readPartialTranslation(message, extra, targetLanguage);
+      if (!partial) throw new Error("재시도할 분할 번역이 없거나 대상 언어가 변경되었습니다.");
+      const routing = MARINARA_SPLIT_WORKER.modelSwitchPlan(meta, { provider: "ai", connectionId: meta.translationConnectionId });
+      if (!valid()) throw new Error("재시도가 중단되었습니다.");
+      const session = await createSplitPreparation({
+        lease: { chatId, headers, chat }, input: {}, abort: controller,
+        splitHistory: rows.slice(0, index).filter(row => (row.role === "user" || row.role === "assistant") && typeof row.content === "string"),
+      })();
+      if (!session || !valid()) throw new Error("재시도가 중단되었습니다.");
+      const result = await MARINARA_SPLIT_WORKER.retryPartialTranslation(partial, session, controller.signal, routing, valid);
+      if (!result || !valid()) throw new Error("재시도가 중단되었습니다.");
+      const modelState = result.translation === undefined ? {} :
+        await MARINARA_SPLIT_WORKER.translationModelStatePatch(message, extra, result.lastConnectionId);
+      // Recheck all identities and the exact saved partial before writing.
+      // The stock PATCH is index-addressed, not atomic compare-and-set.
+      const latestRows = await messageRows(chatId, headers);
+      const latestRow = latestRows.find(row => row.id === messageId);
+      if (!latestRow || (latestRow.activeSwipeIndex ?? 0) !== swipeIndex) throw new Error("스와이프가 변경되었습니다.");
+      const latest = await readSwipe(chatId, latestRow, headers);
+      const currentPartial = latest && MARINARA_SPLIT_WORKER.readPartialTranslation(latest, parse(latest.extra), targetLanguage);
+      if (!latest || latest._translationSwipeId !== message._translationSwipeId || latest.content !== source ||
+          !currentPartial || JSON.stringify(currentPartial) !== JSON.stringify(partial) || !valid())
+        throw new Error("원문 또는 번역 상태가 변경되어 저장하지 않았습니다.");
+      const saved = await json(
+        chatUrl(chatId) + "/messages/" + encodeURIComponent(messageId) + "/extra?swipeIndex=" + swipeIndex,
+        headers, "PATCH",
+        result.translation === undefined
+          ? { mallangPartialTranslation: { source, chunks: result.chunks, targetLanguage } }
+          : { translation: result.translation, translationSource: source, translationHidden: false,
+              mallangPartialTranslation: null, ...modelState },
+      );
+      if (!valid()) throw new Error("재시도가 중단되었습니다.");
+      notifyPartial(chatId, [saved], "retry");
+      return { complete: result.translation !== undefined, error: result.error, message: saved };
+    } finally {
+      if (retryRuns.get(chatId) === run) retryRuns.delete(chatId);
+    }
+  };
   const cleanup = async () => {
     stopped = true;
+    for (const run of retryRuns.values()) run.controller.abort();
     abort.abort();
     await ready.catch(() => {});
     await Promise.all(
@@ -654,6 +738,7 @@ function createMarinaraAutomaticTranslation({
     );
   };
   return {
+    retryPartial,
     start(saved) {
       if (initialized) return ready;
       initialized = true;
@@ -732,6 +817,7 @@ function createMarinaraAutomaticTranslation({
         const value = await body();
         if (!value.chatId || value.impersonate || pathname.endsWith("/retry-agents"))
           return fallback(input, init);
+        cancelRetry(value.chatId);
         const previousSplit = splitRuns.get(value.chatId);
         if (previousSplit) {
           previousSplit.splitSuperseded = true;
@@ -801,6 +887,8 @@ function createMarinaraAutomaticTranslation({
       }
       if (method === "POST" && pathname.endsWith("/api/translate")) {
         const value = await body();
+        const retry = retryRuns.get(value.chatId);
+        if (retry && retry.source === value.text) cancelRetry(value.chatId);
         const pending = pendingTranslations.get(`${value.chatId}\n${value.text}`);
         if (
           pending &&
@@ -824,6 +912,12 @@ function createMarinaraAutomaticTranslation({
           );
         }
       }
+      const mutation = method !== "GET" && pathname.match(/^\/api\/chats\/([^/]+)\/(?:messages(?:\/|$)|metadata$)/);
+      if (mutation) {
+        const chatId = decodeURIComponent(mutation[1]);
+        cancelRetry(chatId);
+        if (pathname.includes("/messages")) notifyPartial(chatId, [], "invalidate");
+      }
       const response = await fallback(input, init);
       if (
         !response.ok ||
@@ -831,6 +925,16 @@ function createMarinaraAutomaticTranslation({
         !pathname.includes("/api/chats")
       )
         return response;
+      // Observe existing transcript reads, including paged history. No polling,
+      // additional history fetch, or changes to the native response.
+      const transcript = method === "GET" && pathname.match(/^\/api\/chats\/([^/]+)\/messages$/);
+      if (transcript && onPartialRows && typeof marinara.estimateTextTokens === "function") {
+        try {
+          const payload = await response.clone().json();
+          const rows = Array.isArray(payload) ? payload : payload.messages;
+          if (Array.isArray(rows)) notifyPartial(decodeURIComponent(transcript[1]), rows);
+        } catch { /* Preserve the original response even when observation fails. */ }
+      }
       // Only rewrite chat objects, preserving existing message and other responses.
       if (!leases.size) return response;
       const payload = await response.clone().json();
@@ -839,6 +943,7 @@ function createMarinaraAutomaticTranslation({
     },
     cleanup,
     pagehide() {
+      for (const run of retryRuns.values()) run.controller.abort();
       for (const run of splitRuns.values()) { run.splitSuperseded = true; discardSplit(run); }
       splitRuns.clear();
       for (const lease of leases.values())

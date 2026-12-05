@@ -9,6 +9,7 @@ function createMarinaraAutomaticTranslation({
   createSplitPreparation,
   onSplitPreview,
   onPartialRows,
+  onTranslationDisplayChange,
 }) {
   const leases = new Map();
   const attempts = new Map();
@@ -48,12 +49,15 @@ function createMarinaraAutomaticTranslation({
     const meta = parse(chat.metadata);
     const keys = ["translationProvider", "translationConnectionId", "translationTargetLang", "translationInputTargetLang",
       "translationOutputTargetLang", "translationPrompt", "translationInputPrompt", "translationOutputPrompt",
-      "mallangTranslationModelSwitchEnabled", "mallangTranslationModelSwitchRules"];
+      "mallangTranslationModelSwitchEnabled", "mallangTranslationModelSwitchRules", "translationDisplayOnly"];
     const snapshot = { ...Object.fromEntries(keys.map(key => [key, meta[key]])), game: chat.mode === "game" || meta.chatMode === "game" };
     const previous = routingMetadata.get(chat.id);
     routingMetadata.delete(chat.id);
     routingMetadata.set(chat.id, previous && JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
     if (routingMetadata.size > 16) routingMetadata.delete(routingMetadata.keys().next().value);
+    if ((previous?.translationDisplayOnly === true) !== (snapshot.translationDisplayOnly === true)) {
+      try { onTranslationDisplayChange?.(chat.id); } catch { /* UI is optional. */ }
+    }
   };
   const modelPlan = (meta, provider, connectionId) =>
     typeof marinara.estimateTextTokens === "function" && typeof MARINARA_SPLIT_WORKER !== "undefined"
@@ -841,6 +845,7 @@ function createMarinaraAutomaticTranslation({
     );
   };
   return {
+    translationDisplayOnly(chatId) { return routingMetadata.get(chatId)?.translationDisplayOnly === true; },
     retryPartial,
     start(saved) {
       if (initialized) return ready;

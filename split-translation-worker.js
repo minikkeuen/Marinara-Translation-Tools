@@ -119,6 +119,7 @@ function createSplitTranslation(
   prepare,
   continuation,
   modelSwitch,
+  onChange,
 ) {
   const controller = new AbortController();
   const chunks = [];
@@ -139,6 +140,7 @@ function createSplitTranslation(
   let index = new StreamingSplitIndex();
   let indexedKeep;
   let currentConnection = modelSwitch?.defaultConnectionId;
+  const notify = () => { try { onChange?.(); } catch { /* Presentation must not affect model work. */ } };
   const seedChunk = (prefix, text) => ({ source: prefix, translation: text,
     ...(modelSwitch && continuation?.connectionId ? { inheritedConnectionId: continuation.connectionId } : {}) });
 
@@ -152,6 +154,7 @@ function createSplitTranslation(
       controller.signal.throwIfAborted();
       if (!text.trim()) throw new Error("Empty translation");
       chunk.translation = text;
+      notify();
     } finally { running = false; }
   }
 
@@ -205,6 +208,7 @@ function createSplitTranslation(
         }
       } else source += text;
       pump();
+      if (chunks.some(chunk => chunk.translation !== undefined)) notify();
     },
     seal() { sealed = true; },
     cancel() { sealed = true; controller.abort(); },
@@ -240,6 +244,7 @@ function createSplitTranslation(
           : reconcileSplitChunks(finalSource, seeded ? chunks.slice(1) : chunks, !!modelSwitch);
         canonicalSource = finalSource;
         finalChunks = reconciled;
+        notify();
         // Replay canonical spans in order; never repeat an exact-source successful call
         // solely because an earlier rewritten marker changed the route.
         let selected = modelSwitch?.defaultConnectionId;

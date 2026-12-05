@@ -8,6 +8,44 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
 const source = manifest.config.jsPath.map(file => fs.readFileSync(path.join(root, file), "utf8")).join("\n\n");
 
+
+// Layout contract only: the mock DOM below does not perform browser layout.
+// Prevent intrinsic widths from propagating through nested grid tracks.
+const css = source.slice(source.indexOf("  style.textContent = ")).split("\n  "+String.fromCharCode(96)+";")[0];
+function declarations(selector) {
+  const result = {};
+  for (const line of css.split("\n")) {
+    const open = line.indexOf("{");
+    const close = line.lastIndexOf("}");
+    // The panel selector contains a JavaScript template interpolation.
+    const adjusted = line.includes("PANEL_ATTRIBUTE") ? line.indexOf(" {") + 1 : open;
+    if (adjusted < 0 || close <= adjusted) continue;
+    if (!line.slice(0, adjusted).trim().split(",").map(s => s.trim()).includes(selector)) continue;
+    for (const declaration of line.slice(adjusted + 1, close).split(";")) {
+      const colon = declaration.indexOf(":");
+      if (colon !== -1) result[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
+    }
+  }
+  return result;
+}
+for (const selector of ["["+"$"+"{PANEL_ATTRIBUTE}]", ".tpg-form", ".tpg-split-rule-header", "[data-tpg-split-rules]", ".tpg-split-rule-header select", ".tpg-split-rule textarea", ".tpg-field input", ".tpg-standalone-select", ".tpg-actions"]) {
+  const props = declarations(selector);
+  assert.equal(props["min-width"], "0", selector);
+  assert.equal(props["max-width"], "100%", selector);
+}
+for (const selector of [".tpg-form", ".tpg-split-settings", ".tpg-split-options", ".tpg-split-switch-options", ".tpg-split-rule", ".tpg-field", ".tpg-preset-editor"]) {
+  assert.equal(declarations(selector)["grid-template-columns"], "minmax(0, 1fr)", selector);
+}
+assert.equal(declarations(".tpg-split-sizes")["grid-template-columns"], "repeat(2, minmax(0, 1fr))");
+assert.equal(declarations(".tpg-split-rule-header select").flex, "1 1 0%");
+assert.equal(declarations(".tpg-split-rule button").flex, "0 0 auto");
+assert.equal(declarations(".tpg-split-rule textarea")["box-sizing"], "border-box");
+assert.equal(declarations(".tpg-split-rule textarea").resize, "vertical");
+// Keep the existing one-line preset actions and their local scroll fallback.
+assert.equal(declarations(".tpg-actions")["overflow-x"], "auto");
+assert.equal(declarations(".tpg-actions")["flex-wrap"], "nowrap");
+assert.equal(declarations(".tpg-save")["margin-left"], "auto");
+
 class Element {
   constructor(tag, attrs = {}) {
     this.tag = tag;

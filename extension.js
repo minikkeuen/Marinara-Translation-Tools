@@ -1686,7 +1686,8 @@
       if (id === activeId || entry.inline !== inline || partialRows.get(id) !== entry.state || !entry.node.isConnected ||
           !entry.row.isConnected || entry.row.getAttribute("data-message-id") !== id ||
           entry.row.getAttribute("aria-busy") === "true" ||
-          entry.node.parentElement !== splitDisplayHost(entry.row)) {
+          entry.node.parentElement !== splitDisplayHost(entry.row) ||
+          (entry.previewNode && entry.previewNode.parentElement !== entry.node.parentElement)) {
         entry.node.remove();
         entry.previewNode?.remove();
         partialNodes.delete(id);
@@ -1840,7 +1841,9 @@
     createSplitPreparation,
     onSplitPreview,
     onPartialRows,
-    onTranslationDisplayChange: chatId => { if (chatId === activeChatId) queueSplitPreview(); },
+    onTranslationDisplayChange: chatId => {
+      if (chatId === activeChatId && (splitPreviews.has(chatId) || partialRows.size || partialNodes.size)) queueSplitPreview();
+    },
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive

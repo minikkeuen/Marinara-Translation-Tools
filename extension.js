@@ -846,6 +846,185 @@
     return true;
   }
 
+  // These keys are shared with the Shell and belong to chat metadata, not
+  // extension config. Saving an unrelated preset never rewrites them.
+  function splitSettingsFields(form) {
+    return form.querySelector("[data-tpg-split-settings]");
+  }
+
+  function renderSplitRuleRows(form) {
+    const state = form._splitState;
+    const rows = form.querySelector("[data-tpg-split-rules]");
+    if (!state?.ready || !rows) return;
+    rows.replaceChildren();
+    const addSelect = form.querySelector("[data-tpg-split-add]");
+    const appendOption = (select, id, name) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      select.append(option);
+    };
+    const populate = (select, selected, includeEmpty) => {
+      if (includeEmpty) appendOption(select, "", "+ 모델 추가");
+      for (const connection of state.connections || []) {
+        if (connection.id !== selected && state.rules.some(rule => rule.connectionId === connection.id)) continue;
+        appendOption(select, connection.id, [connection.name, connection.model].filter(Boolean).join(" · ") || connection.id);
+      }
+      if (selected && !Array.from(select.options).some(option => option.value === selected))
+        appendOption(select, selected, selected + " (연결 확인 필요)");
+      select.value = selected || "";
+    };
+    for (const [index, rule] of state.rules.entries()) {
+      const row = document.createElement("div");
+      row.className = "tpg-split-rule";
+      const header = document.createElement("div");
+      header.className = "tpg-split-rule-header";
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "전환 모델 " + (index + 1));
+      populate(select, rule.connectionId, false);
+      select.addEventListener("change", () => {
+        if (!select.value || state.rules.some((item, i) => i !== index && item.connectionId === select.value)) return;
+        rule.connectionId = select.value;
+        state.dirty = true;
+        renderSplitRuleRows(form);
+      });
+      header.append(select);
+      for (const [label, text, action, disabled] of [
+        ["위로", "↑", () => { [state.rules[index - 1], state.rules[index]] = [state.rules[index], state.rules[index - 1]]; }, index === 0],
+        ["아래로", "↓", () => { [state.rules[index + 1], state.rules[index]] = [state.rules[index], state.rules[index + 1]]; }, index === state.rules.length - 1],
+        ["삭제", "×", () => state.rules.splice(index, 1), false],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.setAttribute("aria-label", "전환 모델 " + (index + 1) + " " + label);
+        button.disabled = disabled;
+        button.addEventListener("click", () => {
+          action();
+          state.dirty = true;
+          renderSplitRuleRows(form);
+        });
+        header.append(button);
+      }
+      const markers = document.createElement("textarea");
+      markers.rows = 2;
+      markers.placeholder = "한 줄에 하나의 전환 표식";
+      markers.setAttribute("aria-label", "전환 모델 " + (index + 1) + " 표식");
+      markers.value = rule.markers.join("\n");
+      markers.addEventListener("input", () => {
+        rule.markers = markers.value.split(/\r?\n/u);
+        state.dirty = true;
+      });
+      row.append(header, markers);
+      rows.append(row);
+    }
+    addSelect.replaceChildren();
+    populate(addSelect, "", true);
+    addSelect.disabled = !state.connections?.some(c => !state.rules.some(r => r.connectionId === c.id));
+  }
+
+  function syncSplitSettings(form) {
+    const state = form._splitState;
+    if (!state?.ready) return;
+    const enabled = form.elements.namedItem("splitEnabled").checked;
+    const switchEnabled = form.elements.namedItem("splitModelSwitch").checked;
+    form.querySelector("[data-tpg-split-options]").hidden = !enabled;
+    for (const name of ["splitStart", "splitTarget", "splitModelSwitch"])
+      form.elements.namedItem(name).disabled = !enabled;
+    form.querySelector("[data-tpg-split-switch-options]").hidden = !enabled || !switchEnabled;
+    const start = Number(form.elements.namedItem("splitStart").value);
+    const target = Number(form.elements.namedItem("splitTarget").value);
+    form.querySelector("[data-tpg-split-remainder]").textContent =
+      MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target)
+        ? "최소 잔여 약 " + MARINARA_SPLIT_TRANSLATION.minimumSplitRemainder(start, target) + "토큰"
+        : "목표 크기는 시작 기준보다 작은 양의 정수여야 합니다.";
+    if (!enabled || !switchEnabled || state.connections || state.loadingConnections) return;
+    state.loadingConnections = true;
+    void originalFetch.call(window, "/api/connections", { headers: { "X-Marinara-CSRF": "1" } })
+      .then(async response => {
+        if (!response.ok) throw new Error("연결 목록 조회 실패");
+        const payload = await response.json();
+        const connections = Array.isArray(payload) ? payload : payload.connections;
+        state.connections = Array.isArray(connections) ? connections.filter(c => typeof c?.id === "string") : [];
+        if (form._splitState === state) renderSplitRuleRows(form);
+      })
+      .catch(error => {
+        marinara.log.warn("전환 모델 목록을 불러오지 못했습니다.", error);
+        if (form._splitState === state) form.querySelector("[data-tpg-split-remainder]").textContent =
+          "모델 목록을 불러오지 못했습니다. 기존 규칙은 유지됩니다.";
+      })
+      .finally(() => { state.loadingConnections = false; });
+  }
+
+  function loadSplitSettings(form) {
+    const fields = splitSettingsFields(form);
+    if (!fields || form._splitState?.chatId === activeChatId) return;
+    const chatId = activeChatId;
+    const state = { chatId, ready: false, dirty: false };
+    form._splitState = state;
+    fields.hidden = true;
+    if (!chatId || typeof MARINARA_SPLIT_TRANSLATION === "undefined" ||
+        typeof MARINARA_SPLIT_WORKER === "undefined" || typeof marinara.estimateTextTokens !== "function") return;
+    void originalFetch.call(window, "/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } })
+      .then(async response => {
+        if (!response.ok) throw new Error("채팅 설정 조회 실패");
+        const chat = await response.json();
+        if (form._splitState !== state || activeChatId !== chatId) return;
+        const meta = parseMessageExtra(chat.metadata);
+        const ids = Array.isArray(chat.characterIds) ? chat.characterIds : parseMessageExtra(chat.characterIds);
+        if (chat.mode !== "roleplay" || !Array.isArray(ids) || !ids.length ||
+            (ids.length > 1 && meta.groupChatMode === "individual")) return;
+        const cfg = MARINARA_SPLIT_TRANSLATION.splitTranslationConfig(meta);
+        state.rules = MARINARA_SPLIT_WORKER.modelSwitchRules(meta);
+        state.initial = { mallangTranslationSplitEnabled: cfg.enabled, mallangTranslationSplitStart: cfg.start,
+          mallangTranslationSplitTarget: cfg.target, mallangTranslationModelSwitchEnabled: meta.mallangTranslationModelSwitchEnabled === true,
+          mallangTranslationModelSwitchRules: JSON.parse(JSON.stringify(state.rules)) };
+        state.ready = true;
+        fields.hidden = false;
+        form.elements.namedItem("splitEnabled").checked = cfg.enabled;
+        form.elements.namedItem("splitStart").value = String(cfg.start);
+        form.elements.namedItem("splitTarget").value = String(cfg.target);
+        form.elements.namedItem("splitModelSwitch").checked = state.initial.mallangTranslationModelSwitchEnabled;
+        renderSplitRuleRows(form);
+        syncSplitSettings(form);
+      })
+      .catch(error => marinara.log.warn("분할 번역 설정을 불러오지 못했습니다.", error));
+  }
+
+  function collectSplitSettings(form) {
+    const state = form._splitState;
+    if (!state?.ready || !state.dirty || state.chatId !== activeChatId) return null;
+    const enabled = form.elements.namedItem("splitEnabled").checked;
+    const start = Number(form.elements.namedItem("splitStart").value);
+    const target = Number(form.elements.namedItem("splitTarget").value);
+    if (enabled && !MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target))
+      throw new Error("분할 번역의 목표 크기는 시작 기준보다 작은 양의 정수여야 합니다.");
+    const next = { mallangTranslationSplitEnabled: enabled };
+    if (MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target)) {
+      next.mallangTranslationSplitStart = start;
+      next.mallangTranslationSplitTarget = target;
+    }
+    if (enabled) {
+      next.mallangTranslationModelSwitchEnabled = form.elements.namedItem("splitModelSwitch").checked;
+      next.mallangTranslationModelSwitchRules = MARINARA_SPLIT_WORKER.modelSwitchRules({ mallangTranslationModelSwitchRules: state.rules });
+    }
+    const patch = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(state.initial[key])));
+    return Object.keys(patch).length ? { state, patch } : null;
+  }
+
+  async function saveSplitSettings(change) {
+    if (!change) return;
+    const { state, patch } = change;
+    const response = await originalFetch.call(window, "/api/chats/" + encodeURIComponent(state.chatId) + "/metadata", {
+      method: "PATCH", headers: { "Content-Type": "application/json", "X-Marinara-CSRF": "1" },
+      body: JSON.stringify(patch),
+    });
+    if (!response.ok) throw new Error("분할 번역 설정 저장 실패 (" + response.status + ")");
+    Object.assign(state.initial, patch);
+    state.dirty = false;
+  }
+
   function populateForm(form) {
     if (!storedConfig) return;
     const scope = currentScope();
@@ -864,6 +1043,7 @@
     form.elements.namedItem("contextIncludeUserInput").checked = scope.contextIncludeUserInput;
     form.elements.namedItem("contextMessageCount").value = String(scope.contextMessageCount);
     form.elements.namedItem("translateAfterPostProcessing").checked = scope.translateAfterPostProcessing;
+    loadSplitSettings(form);
     form._originalPrompts = {
       outgoing: scope.outgoingOriginalPrompt,
       incoming: scope.incomingOriginalPrompt,
@@ -989,6 +1169,29 @@
         <input type="checkbox" name="translateAfterPostProcessing" aria-label="후처리 후 번역">
       </label>
       <p class="tpg-help">자동번역 ON 시 확장이 번역합니다. 켜면 후처리 완료 후 최종 응답을, 끄면 응답 저장 직후의 내용을 번역합니다.</p>
+      <div class="tpg-split-settings" data-tpg-split-settings hidden>
+        <label class="tpg-toggle-row">
+          <strong>스트리밍 분할 번역</strong>
+          <input type="checkbox" name="splitEnabled" aria-label="스트리밍 분할 번역">
+        </label>
+        <p class="tpg-help">AI 자동 번역이 켜진 일반·Merged RP에서 원문 생성 중 문단 단위로 번역합니다. 분할 번역은 최종 원문을 확인한 뒤 저장합니다.</p>
+        <div class="tpg-split-options" data-tpg-split-options hidden>
+          <div class="tpg-split-sizes">
+            <label class="tpg-field">시작 기준 (토큰)<input type="number" name="splitStart" step="1" min="2" disabled></label>
+            <label class="tpg-field">목표 크기 (토큰)<input type="number" name="splitTarget" step="1" min="1" disabled></label>
+          </div>
+          <p class="tpg-help" data-tpg-split-remainder></p>
+          <label class="tpg-toggle-row">
+            <strong>표식 기반 번역 모델 전환</strong>
+            <input type="checkbox" name="splitModelSwitch" disabled>
+          </label>
+          <div class="tpg-split-switch-options" data-tpg-split-switch-options hidden>
+            <p class="tpg-help">규칙의 순서대로 첫 일치 모델을 선택하며 이후 분할에도 적용합니다.</p>
+            <div data-tpg-split-rules></div>
+            <select class="tpg-standalone-select" data-tpg-split-add aria-label="전환 모델 추가"></select>
+          </div>
+        </div>
+      </div>
       <h5 class="tpg-section-title">공용 프리셋 관리</h5>
       <select class="tpg-standalone-select" name="managePresetId" aria-label="관리할 프리셋"></select>
       <div class="tpg-preset-editor" data-tpg-preset-editor hidden>
@@ -1040,6 +1243,21 @@
       void updatePresetCatalog(form, false);
     });
 
+    for (const name of ["splitEnabled", "splitStart", "splitTarget", "splitModelSwitch"]) {
+      form.elements.namedItem(name).addEventListener("input", () => {
+        if (!form._splitState?.ready) return;
+        form._splitState.dirty = true;
+        syncSplitSettings(form);
+      });
+    }
+    form.querySelector("[data-tpg-split-add]").addEventListener("change", event => {
+      const state = form._splitState;
+      const id = event.target.value;
+      if (!state?.ready || !id || state.rules.some(rule => rule.connectionId === id)) return;
+      state.rules.push({ connectionId: id, markers: [] });
+      state.dirty = true;
+      renderSplitRuleRows(form);
+    });
     form.elements.namedItem("managePresetId").addEventListener("change", () => {
       const id = form.elements.namedItem("managePresetId").value;
       const preset = form._presets.find((candidate) => candidate.id === id);
@@ -1128,6 +1346,9 @@
         setStatus(form, "모든 사용자 정의 프리셋의 이름과 프롬프트를 입력하세요.", "error");
         return;
       }
+      let splitChange;
+      try { splitChange = collectSplitSettings(form); }
+      catch (error) { setStatus(form, error.message, "error"); return; }
       const voiceEnabled = form.elements.namedItem("incomingVoiceEnabled").checked;
       if (!syncIncomingVoiceToNative(form, voiceEnabled) && voiceEnabled) return;
       if (!applyPreset(form, "outgoing", false) || !applyPreset(form, "incoming", false)) return;
@@ -1161,6 +1382,7 @@
       }
       try {
         await saveConfig(next);
+        await saveSplitSettings(splitChange);
         setStatus(form, "저장했습니다.", "success");
       } catch (error) {
         setStatus(form, error instanceof Error ? error.message : "설정을 저장하지 못했습니다.", "error");
@@ -1345,6 +1567,16 @@
     .tpg-context-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
     .tpg-context-toggles .tpg-toggle-row { font-size: .6875rem; color: var(--muted-foreground); }
     .tpg-context-count { max-width: 130px; }
+    .tpg-split-settings, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
+    .tpg-split-settings[hidden], .tpg-split-options[hidden], .tpg-split-switch-options[hidden] { display: none; }
+    .tpg-split-options { padding-left: 22px; }
+    .tpg-split-sizes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .tpg-split-rule { display: grid; gap: 5px; margin-bottom: 6px; }
+    .tpg-split-rule-header { display: flex; gap: 4px; align-items: center; }
+    .tpg-split-rule-header select { min-width: 0; flex: 1; }
+    .tpg-split-rule textarea, .tpg-split-rule select { background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; font: inherit; padding: 6px; font-size: .75rem; }
+    .tpg-split-rule button { background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+    .tpg-split-rule button:disabled { opacity: .4; cursor: default; }
     .tpg-field { display: grid; gap: 4px; color: var(--muted-foreground); font-size: .6875rem; font-weight: 600; }
     .tpg-field input, .tpg-field select, .tpg-field textarea, .tpg-standalone-textarea, .tpg-standalone-select { width: 100%; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; outline: none; background: var(--secondary); padding: 8px 10px; color: var(--foreground); font: inherit; font-size: .75rem; font-weight: 400; line-height: 1.45; }
     .tpg-field textarea::placeholder, .tpg-standalone-textarea::placeholder { color: var(--muted-foreground); opacity: .65; }

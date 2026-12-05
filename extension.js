@@ -1686,12 +1686,14 @@
   const style = document.createElement("style");
   style.dataset.translationPresetsGlossary = marinara.extension.id;
   style.textContent = `
-    [${PANEL_ATTRIBUTE}] { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
-    .tpg-form { display: grid; gap: 10px; color: var(--foreground); font-family: inherit; }
+    [${PANEL_ATTRIBUTE}] { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+    .tpg-form { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; gap: 10px; color: var(--foreground); font-family: inherit; }
     .tpg-limit-notice { position: fixed; right: 16px; bottom: 16px; z-index: 10000; display: flex; align-items: start; gap: 12px; max-width: min(440px, calc(100vw - 32px)); border: 1px solid var(--destructive); border-radius: 9px; background: var(--background); padding: 12px; color: var(--foreground); font: inherit; font-size: .75rem; line-height: 1.5; box-shadow: 0 4px 16px #0003; }
     .tpg-limit-notice button { flex: none; border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); padding: 4px 8px; color: var(--foreground); font: inherit; cursor: pointer; }
     .tpg-section-title { margin: 6px 0 -2px; color: var(--foreground); font-size: .75rem; font-weight: 700; line-height: 1.35; }
     .tpg-preset-editor { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in oklch, var(--secondary) 62%, transparent); padding: 10px; }
+    .tpg-form > *, .tpg-split-sizes > *, .tpg-split-rule-header, [data-tpg-split-rules] { min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .tpg-preset-editor, .tpg-incoming-voice, .tpg-free-context, .tpg-context-options, .tpg-split-settings, .tpg-split-options, .tpg-split-switch-options, .tpg-split-rule, .tpg-field { grid-template-columns: minmax(0, 1fr); min-width: 0; }
     .tpg-preset-editor[hidden] { display: none; }
     .tpg-toggle-row { display: inline-flex; align-items: center; justify-self: start; gap: 7px; padding-block: 1px; cursor: pointer; }
     .tpg-toggle-row strong { color: var(--foreground); font-size: .6875rem; font-weight: 650; }
@@ -1717,19 +1719,20 @@
     .tpg-split-sizes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .tpg-split-rule { display: grid; gap: 5px; margin-bottom: 6px; }
     .tpg-split-rule-header { display: flex; gap: 4px; align-items: center; }
-    .tpg-split-rule-header select { min-width: 0; flex: 1; }
+    .tpg-split-rule-header select { flex: 1 1 0%; width: 0; min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .tpg-split-rule textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; resize: vertical; }
     .tpg-split-rule textarea, .tpg-split-rule select { background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; font: inherit; padding: 6px; font-size: .75rem; }
-    .tpg-split-rule button { background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+    .tpg-split-rule button { flex: 0 0 auto; background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
     .tpg-split-rule button:disabled { opacity: .4; cursor: default; }
     .tpg-field { display: grid; gap: 4px; color: var(--muted-foreground); font-size: .6875rem; font-weight: 600; }
-    .tpg-field input, .tpg-field select, .tpg-field textarea, .tpg-standalone-textarea, .tpg-standalone-select { width: 100%; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; outline: none; background: var(--secondary); padding: 8px 10px; color: var(--foreground); font: inherit; font-size: .75rem; font-weight: 400; line-height: 1.45; }
+    .tpg-field input, .tpg-field select, .tpg-field textarea, .tpg-standalone-textarea, .tpg-standalone-select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; outline: none; background: var(--secondary); padding: 8px 10px; color: var(--foreground); font: inherit; font-size: .75rem; font-weight: 400; line-height: 1.45; }
     .tpg-field textarea::placeholder, .tpg-standalone-textarea::placeholder { color: var(--muted-foreground); opacity: .65; }
     .tpg-field textarea { min-height: 76px; resize: vertical; }
     .tpg-standalone-textarea { min-height: 60px; resize: vertical; }
     .tpg-field input:focus, .tpg-field select:focus, .tpg-field textarea:focus, .tpg-standalone-textarea:focus, .tpg-standalone-select:focus { border-color: color-mix(in oklch, var(--primary) 50%, transparent); box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 18%, transparent); }
     .tpg-field input[readonly], .tpg-field textarea[readonly] { opacity: .72; cursor: default; }
     .tpg-actions, .tpg-actions-left, .tpg-upgrade-choice { display: flex; align-items: center; gap: 7px; }
-    .tpg-actions { justify-content: space-between; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    .tpg-actions { min-width: 0; max-width: 100%; justify-content: space-between; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
     .tpg-actions [hidden] { display: none; }
     .tpg-actions-left { min-width: max-content; flex: 1 0 auto; flex-wrap: nowrap; }
     .tpg-upgrade-choice { flex: none; white-space: nowrap; }

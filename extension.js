@@ -1549,6 +1549,20 @@
     splitPreviewNode?.remove();
     splitPreviewNode = undefined;
   }
+  // Official 2.5.3 RP rows are horizontal (avatar + message body). The
+  // translation belongs to the text column inside the bubble, not the row.
+  // Support both the standard bubble and the optional inner avatar rail.
+  // Fail closed for unknown/ambiguous layouts instead of squeezing the row.
+  function splitDisplayHost(row) {
+    const bodies = Array.from(row.children).filter(child => child.matches(".mari-roleplay-message-body"));
+    if (bodies.length !== 1) return null;
+    const bubbles = Array.from(bodies[0].children).filter(child => child.matches(".mari-rp-bubble"));
+    if (bubbles.length !== 1) return null;
+    const candidates = Array.from(bubbles[0].children).flatMap(child => [child, ...Array.from(child.children)]);
+    const hosts = candidates.filter(candidate =>
+      Array.from(candidate.children).filter(child => child.matches(".mari-message-content")).length === 1);
+    return hosts.length === 1 ? hosts[0] : null;
+  }
   function renderSplitPreview() {
     splitPreviewQueued = false;
     if (splitPreviewDisposed) return;
@@ -1565,7 +1579,8 @@
         ? node.getAttribute("data-message-id") === run.splitMessageId
         : node.getAttribute("aria-busy") === "true");
     if (matches.length !== 1) { clearSplitPreview(); return; }
-    const target = matches[0];
+    const target = splitDisplayHost(matches[0]);
+    if (!target) { clearSplitPreview(); return; }
     if (!splitPreviewNode) {
       splitPreviewNode = document.createElement("div");
       splitPreviewNode.className = "tpg-split-preview";
@@ -1637,8 +1652,9 @@
     }
     for (const [id, entry] of partialNodes) {
       if (partialRows.get(id) !== entry.state || !entry.node.isConnected ||
-          entry.node.parentElement?.getAttribute("data-message-id") !== id ||
-          entry.node.parentElement?.getAttribute("aria-busy") === "true") {
+          !entry.row.isConnected || entry.row.getAttribute("data-message-id") !== id ||
+          entry.row.getAttribute("aria-busy") === "true" ||
+          entry.node.parentElement !== splitDisplayHost(entry.row)) {
         entry.node.remove();
         partialNodes.delete(id);
       }
@@ -1650,6 +1666,8 @@
       const matches = messages.filter(node => node.getAttribute("data-message-id") === id &&
         node.getAttribute("aria-busy") !== "true");
       if (matches.length !== 1) continue;
+      const target = splitDisplayHost(matches[0]);
+      if (!target) continue;
       const node = document.createElement("div");
       node.className = "tpg-split-retry";
       node.setAttribute("data-no-message-quick-edit", "");
@@ -1688,8 +1706,8 @@
         notice.textContent = state.error || "";
         node.append(button, notice);
       }
-      matches[0].append(node);
-      partialNodes.set(id, { node, state });
+      target.append(node);
+      partialNodes.set(id, { node, state, row: matches[0] });
     }
   }
 
@@ -1721,7 +1739,8 @@
     .tpg-split-retry button { border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); color: var(--foreground); padding: 4px 8px; cursor: pointer; font: inherit; }
     .tpg-split-retry button:disabled { opacity: .5; cursor: default; }
     .tpg-split-retry span { color: var(--destructive); }
-    .tpg-split-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
+    .tpg-split-preview, .tpg-split-retry { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; align-self: stretch; }
+    .tpg-split-preview { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
     .tpg-context-count { max-width: 130px; }
     .tpg-split-settings, .tpg-split-controls, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
     .tpg-split-settings[hidden], .tpg-split-controls[hidden], .tpg-split-options[hidden], .tpg-split-switch-options[hidden] { display: none; }

@@ -45,6 +45,13 @@ assert.equal(declarations(".tpg-split-rule textarea").resize, "vertical");
 assert.equal(declarations(".tpg-actions")["overflow-x"], "auto");
 assert.equal(declarations(".tpg-actions")["flex-wrap"], "nowrap");
 assert.equal(declarations(".tpg-save")["margin-left"], "auto");
+for (const selector of [".tpg-split-preview", ".tpg-split-retry"]) {
+  assert.equal(declarations(selector).width, "100%");
+  assert.equal(declarations(selector)["min-width"], "0");
+  assert.equal(declarations(selector)["max-width"], "100%");
+  assert.equal(declarations(selector)["box-sizing"], "border-box");
+}
+assert.equal(declarations(".tpg-split-preview").display, "block");
 
 class Element {
   constructor(tag, attrs = {}) {
@@ -210,8 +217,31 @@ assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, f
 assert.deepEqual(JSON.parse(JSON.stringify(api.collectSplitSettings(settings).patch)), { mallangTranslationModelSwitchEnabled: true });
 chatId = "chat-a"; api.setChat(chatId);
 
-function assistant(id, busy) {
+function div(className = "") {
+  const el = new Element("div");
+  el.className = className;
+  return el;
+}
+function rpBubble(row, withRail = false) {
+  const body = div("mari-roleplay-message-body");
+  const bubble = div("mari-rp-bubble");
+  const host = div("text-column");
+  const source = div("mari-message-content");
+  source.textContent = "Original response";
+  host.append(source);
+  if (withRail) {
+    const railLayout = div("avatar-layout");
+    railLayout.append(div("avatar-rail"), host);
+    bubble.append(railLayout);
+  } else bubble.append(host);
+  body.append(bubble);
+  row.append(body);
+  return { body, bubble, host, source };
+}
+function assistant(id, busy, withRail = false) {
   const el = new Element("div", { "data-message-id": id, "data-message-role": "assistant", "aria-busy": String(busy) });
+  el.append(div("avatar"));
+  rpBubble(el, withRail);
   document.append(el);
   return el;
 }
@@ -219,6 +249,9 @@ const message = assistant("message", true);
 const run = { lease: { chatId, enabled: true }, split: { preview: () => ({ completed: 1, text: "<tag>literal</tag>" }) } };
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(message.querySelector(".tpg-split-preview").textContent, "<tag>literal</tag>");
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, message.querySelector(".text-column"));
+assert.equal(message.children.length, 2, "Do not add a flex item beside the avatar/body");
+assert.equal(message.querySelector(".mari-message-content").textContent, "Original response");
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 1);
 const another = assistant("another", true);
@@ -227,6 +260,30 @@ assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 another.remove();
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 1);
+// A React remount or avatar style change must move the same preview
+// into the new text column, not into the horizontal avatar rail.
+const oldHost = message.querySelector(".text-column");
+message.querySelector(".mari-roleplay-message-body").remove();
+const rail = rpBubble(message, true);
+api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 1);
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, rail.host);
+assert.equal(oldHost.querySelector(".tpg-split-preview"), null);
+assert.equal(message.querySelector(".avatar-rail").children.length, 0);
+const ambiguous = div("other-text-column");
+ambiguous.append(div("mari-message-content"));
+rail.host.parentElement.append(ambiguous);
+api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
+ambiguous.remove();
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, rail.host);
+rail.body.remove();
+api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
+const current = rpBubble(message);
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
 run.splitPreviewHidden = true;
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
@@ -236,6 +293,12 @@ const text = "First.\n\nSecond.";
 const row = { id: "message", role: "assistant", content: text, activeSwipeIndex: 2,
   extra: { mallangPartialTranslation: { source: text, chunks: [{ source: "First.\n\n", translation: "첫째." }, { source: "Second." }] } } };
 api.onPartialRows("chat-a", [row], "observed"); api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-retry").parentElement, current.host);
+current.body.remove();
+const retryRail = rpBubble(message, true);
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-retry").parentElement, retryRail.host);
+assert.equal(current.host.querySelector(".tpg-split-retry"), null);
 const button = message.querySelector(".tpg-split-retry").querySelector("button");
 assert.equal(button.textContent, "실패 구간 재시도");
 api.renderSplitPreview();
@@ -244,6 +307,7 @@ await button.events.click(); api.renderSplitPreview();
 assert.deepEqual(retries, [["chat-a", "message", 2, text]]);
 assert.equal(document.querySelectorAll(".tpg-split-retry").length, 0);
 assert.equal(message.querySelector(".tpg-split-preview").textContent, "저장된 번역");
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, retryRail.host);
 api.onPartialRows("chat-a", [{ ...row, extra: { translation: "저장된 번역", translationSource: text } }], "observed");
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);

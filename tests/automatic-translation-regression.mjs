@@ -33,6 +33,11 @@ async function fixture({
   recovery = {},
   hidden = false,
   fullRuntime = false,
+  split = false,
+  splitMeta = {},
+  characterIds = ["character-a"],
+  keepTags = "",
+  legacy = false,
 } = {}) {
   const requests = [];
   const warnings = [];
@@ -47,6 +52,7 @@ async function fixture({
     translationConnectionId: "test-connection",
     translationOutputTargetLang: "Japanese",
     translationOutputPrompt: "native base {{targetLanguage}}",
+    ...(split ? { mallangTranslationSplitEnabled: true, mallangTranslationSplitStart: 15, mallangTranslationSplitTarget: 10, chatParameters: { customThinkingTags: [{ open: "[reason]", close: "[/reason]" }] }, ...splitMeta } : {}),
   };
   let failSuppression = false;
   let failTranslation = false;
@@ -97,14 +103,14 @@ async function fixture({
       if ((body.autoTranslate === false && failSuppression) || (body.autoTranslate === true && failRestore))
         return response({}, 503);
       Object.assign(metadata, body);
-      return response({ id: "chat-a", mode, metadata: JSON.stringify(metadata) });
+      return response({ id: "chat-a", mode, characterIds, metadata: JSON.stringify(metadata) });
     }
     if (url.pathname === "/api/personal-extensions/test" && method === "PATCH") {
       storageDisabled = body.enabled === false;
       return response({ enabled: !storageDisabled });
     }
     if (url.pathname === "/api/chats/chat-a")
-      return response({ id: "chat-a", mode, metadata: JSON.stringify(metadata) });
+      return response({ id: "chat-a", mode, characterIds, metadata: JSON.stringify(metadata) });
     if (url.pathname === "/api/chats")
       return response([{ id: "chat-a", metadata: JSON.stringify(metadata) }]);
     if (url.pathname === "/api/generate/status/chat-a")
@@ -187,10 +193,12 @@ async function fixture({
   const box = {
     marinara: {
       extension: { id: "test" },
+      ...(!legacy ? { estimateTextTokens: text => text.length / 4 } : {}),
       onCleanup(callback) {
         cleanupCallbacks.push(callback);
       },
       storage: {
+        async get() { return { shell: { keepTags } }; },
         async patch(value) {
           writes.push(clone(value));
           return value;
@@ -260,7 +268,7 @@ async function fixture({
     source.replace(
       marker,
       `globalThis.api = {
-    create: createMarinaraAutomaticTranslation, translate: translateAutomaticRequest,
+    create: createMarinaraAutomaticTranslation, translate: translateAutomaticRequest, createSplitPreparation,
     headersFor: requestHeaders, gameSource: MARINARA_GAME_TRANSLATION.buildGameTranslationSource,
     scopeFor: (id) => currentScope(storedConfig, id),
     runtime: () => automaticTranslation,
@@ -293,6 +301,7 @@ async function fixture({
         headersFor: box.api.headersFor,
         scopeFor: box.api.scopeFor,
         translate: box.api.translate,
+        createSplitPreparation: box.api.createSplitPreparation,
         gameSource: box.api.gameSource,
       });
   await automatic.start({ automaticTranslationRecovery: recovery });
@@ -679,3 +688,109 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
 console.log(
   "Automatic translation: server suppression/UI projection, all context delivery, post-processing timing, deduplication, continue/regenerate, persistence, recovery and cleanup passed.",
 );
+
+/* Streaming split integration: use the real manifest-loaded worker, real
+ * extension preparation, mocked official chat/translate APIs and fragmented SSE. */
+const splitFirst = "A".repeat(35) + "\n\n";
+const splitTail = "B".repeat(18);
+const splitSource = splitFirst + splitTail;
+const splitSaved = (content, index = 0) => ({
+  event: saved(content, index), update: { content, index },
+});
+const bounded = async promise => {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("speculative translation never started")), 2000);
+    })]);
+  } finally { clearTimeout(timer); }
+};
+
+// A real speculative request must be made before message_saved/done.
+{
+  const f = await fixture({ split: true, splitMeta: {
+    mallangTranslationModelSwitchEnabled: true,
+    mallangTranslationModelSwitchRules: [{ connectionId: "marked", markers: ["AAA"] }],
+  } });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  const response = await f.start([
+    event("token", "[rea"),
+    event("token", "son]" + "SECRET".repeat(100) + "[/rea"),
+    event("token", "son]" + splitFirst + splitTail),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ]);
+  await response.text();
+  assert.equal(f.calls().length, 2);
+  const calls = f.calls().map(c => c.body);
+  assert.deepEqual(calls.map(c => c.connectionId), ["marked", "marked"]);
+  assert.equal(calls[0].systemPrompt, calls[1].systemPrompt);
+  assert(calls.every(c => c.text.includes('"마리나라" ↔ "Marinara"')));
+  assert(calls.every(c => !c.text.includes("SECRET")));
+  assert(calls[0].text.includes(splitFirst));
+  assert(calls[1].text.includes(splitTail));
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.metadata.autoTranslate, true);
+  await f.automatic.cleanup();
+}
+
+// Canonical edits reuse only exact successful spans. Changed source is translated once.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  const changed = "changed paragraph\n\n" + splitTail;
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    event("content_replace", changed), splitSaved(changed), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  assert(f.calls()[1].body.text.includes(changed));
+  assert.equal(f.current().extra.translationSource, changed);
+  await f.automatic.cleanup();
+}
+
+// Partial failure preserves successful chunks but never advertises a complete translation.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => {
+    if (f.calls().length === 1) started();
+    else f.flags({ failTranslation: true });
+  });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  const extra = f.current().extra;
+  assert.equal(extra.translation, undefined);
+  assert.equal(extra.mallangPartialTranslation.source, splitSource);
+  assert.equal(extra.mallangPartialTranslation.chunks.map(c => c.source).join(""), splitSource);
+  assert.equal(extra.mallangPartialTranslation.chunks[0].translation, "translated response");
+  assert.equal(extra.mallangPartialTranslation.chunks[1].translation, undefined);
+  await f.automatic.cleanup();
+}
+
+// Short, unsupported and disabled split routes use exactly one final translation.
+for (const options of [
+  { split: false }, { split: true, legacy: true },
+  { split: true, mode: "conversation" },
+  { split: true, characterIds: ["a", "b"], splitMeta: { groupChatMode: "individual" } },
+  { split: true },
+]) {
+  const f = await fixture(options);
+  const body = options.split && !options.legacy && !options.mode && !options.characterIds ? "Short." : splitSource;
+  await (await f.start([event("token", body), splitSaved(body), done()])).text();
+  assert.equal(f.calls().length, 1, JSON.stringify(options));
+  assert.equal(f.current().extra.translationSource, body);
+  await f.automatic.cleanup();
+}
+console.log("Streaming split SSE integration, frozen prompt, model routing, thinking filter, canonical rewrite, partial failure and fallback cases passed.");

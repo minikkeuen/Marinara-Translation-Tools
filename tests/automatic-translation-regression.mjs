@@ -383,7 +383,7 @@ for (const after of [false, true]) {
   const stream = await response.text();
   assert.equal(f.calls().length, 1, "Duplicate saved/done events do not duplicate translation");
   const call = f.calls()[0];
-  assert(call.body.text.endsWith(after ? finalText : original));
+  assert(call.body.text.endsWith("[Text to Translate]\n" + (after ? finalText : original) + "\n[End Text]"));
   for (const value of [
     "VOICE-A",
     "FREE-A",
@@ -502,7 +502,7 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
     ])
   ).text();
   assert.equal(f.calls().length, 1);
-  assert(f.calls()[0].body.text.endsWith(finalText));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\n" + finalText + "\n[End Text]"));
   assert(f.requests.filter((request) => request.url.endsWith("/status/chat-a")).length >= 2);
   await f.automatic.cleanup();
 }
@@ -529,7 +529,7 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
   await old.text();
   await newer.text();
   assert.equal(f.calls().length, 1);
-  assert(f.calls()[0].body.text.endsWith("new continued response"));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\nnew continued response\n[End Text]"));
   assert.equal(f.metadata.autoTranslate, true);
   await f.automatic.cleanup();
 }

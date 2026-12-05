@@ -43,6 +43,7 @@ async function fixture({
   const requests = [];
   const warnings = [];
   const partialEvents = [];
+  let onPreview;
   const displayEvents = [];
   const writes = [];
   const cleanupCallbacks = [];
@@ -309,6 +310,7 @@ async function fixture({
         translate: box.api.translate,
         createSplitPreparation: box.api.createSplitPreparation,
         onPartialRows: (chatId, rows, kind) => partialEvents.push({ chatId, rows: clone(rows), kind }),
+        onSplitPreview: run => onPreview?.(run.split?.preview()),
         onTranslationDisplayChange: id => displayEvents.push(id),
         gameSource: box.api.gameSource,
       });
@@ -354,6 +356,7 @@ async function fixture({
     onTranslate(callback) {
       onTranslate = callback;
     },
+    onPreview(callback) { onPreview = callback; },
     async runtimeCleanup() {
       await Promise.all(cleanupCallbacks.map((cleanup) => cleanup()));
     },
@@ -744,6 +747,53 @@ const bounded = async promise => {
   assert.equal(f.current().extra.translationSource, splitSource);
   assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
   assert.equal(f.metadata.autoTranslate, true);
+  await f.automatic.cleanup();
+}
+
+// The native RP cleanup happens before message_saved and done. A completed
+// preview must remain translated even while the final API call is pending.
+{
+  const f = await fixture({ split: true });
+  const streamed = "  " + splitFirst.trimEnd() + " \t\n\n" + splitTail + " ";
+  let shown, started, release;
+  const firstShown = new Promise(resolve => { shown = resolve; });
+  const finalStarted = new Promise(resolve => { started = resolve; });
+  const finalCall = new Promise(resolve => { release = resolve; });
+  let preview;
+  f.onPreview(value => {
+    preview = value;
+    if (value?.completed && !value.reconciled) shown();
+  });
+  f.onTranslate(() => {
+    if (f.calls().length === 2) { started(); return finalCall; }
+  });
+  const response = await f.start([
+    event("token", streamed),
+    { event: event("progress", "streaming"), action: () => bounded(firstShown) },
+    event("content_replace", splitSource),
+    { event: event("progress", "saving"), action: () => {
+      assert.equal(preview.reconciled, true);
+      assert.equal(preview.canonical, false);
+      assert.equal(preview.text, "translated response\n\n" + splitTail);
+    } },
+    splitSaved(splitSource),
+    { event: event("progress", "postprocessing"), action: () => {
+      assert.equal(preview.text, "translated response\n\n" + splitTail);
+      assert.equal(f.calls().length, 1);
+    } },
+    done(),
+  ]);
+  const completion = response.text();
+  try {
+    await bounded(finalStarted);
+    assert.equal(preview.text, "translated response\n\n" + splitTail);
+    assert.equal(preview.completed, 1);
+    assert.equal(f.calls().length, 2);
+  } finally { release(); }
+  await completion;
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.calls().length, 2);
   await f.automatic.cleanup();
 }
 

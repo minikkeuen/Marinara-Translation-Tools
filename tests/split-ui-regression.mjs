@@ -94,7 +94,7 @@ class Element {
     }
   }
   replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
-  get options() { return this.children; }
+  get options() { return this.children.flatMap(node => node.tag === "optgroup" ? node.children : [node]); }
   get isConnected() { return this.tag === "document" || !!this.parentElement?.isConnected; }
   addEventListener(name, handler) { this.events[name] = handler; }
   matches(selector) {
@@ -124,7 +124,15 @@ const box = {
     async fetch(url, init = {}) {
       requests.push({ url, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined });
       const value = url === "/api/connections"
-        ? [{ id: "base", name: "Base" }, { id: "A", name: "A" }, { id: "B", name: "B" }]
+        ? [
+            { id: "base", name: "Base", model: "custom/model" },
+            { id: "A", name: "A", model: "google/gemini-10" },
+            { id: "B", name: "B", model: "anthropic/claude-sonnet-4" },
+            { id: "g2b", name: "Z", model: "gateway/gemini-2" },
+            { id: "g2a", name: "A", model: "google/gemini-2" },
+            { id: "openai", name: "OpenAI", model: "ft:gpt-4o" },
+            { id: "unknown", name: "Gemini alias" },
+          ]
         : { id: chatId, mode: chatId === "chat-b" ? "conversation" : "roleplay",
             characterIds: ["character"], metadata };
       return { ok: true, async json() { return value; } };
@@ -181,6 +189,36 @@ fields.splitModelSwitch.checked = true;
 settings._splitState.dirty = true;
 api.syncSplitSettings(settings);
 await tick();
+assert.equal(requests.filter(r => r.url === "/api/connections").length, 1);
+// Group only the extension's model choices; preserve exact connection IDs, rule order and the missing-ID fallback.
+const addSelect = settings.querySelector("[data-tpg-split-add]");
+assert.deepEqual(addSelect.children.map(node => node.label ?? node.value), ["", "Google", "OpenAI", "기타"]);
+assert.deepEqual(addSelect.children[1].children.map(node => node.value), ["g2a", "g2b", "A"]);
+assert.equal(addSelect.value, "");
+assert(!addSelect.options.some(option => option.value === "B"));
+const editSelect = settings.querySelector("[data-tpg-split-rules]").querySelector("select");
+assert.deepEqual(editSelect.children.map(node => node.label), ["Google", "Anthropic", "OpenAI", "기타"]);
+assert.equal(editSelect.value, "B");
+assert.equal(editSelect.options.filter(option => option.value === "B").length, 1);
+const savedRules = settings._splitState.rules;
+const savedConnections = settings._splitState.connections;
+settings._splitState.rules = [{ connectionId: "B", markers: ["old"] }, { connectionId: "g2b", markers: ["second"] }, { connectionId: "missing-id", markers: ["third"] }];
+const originalRules = JSON.stringify(settings._splitState.rules);
+const originalConnections = JSON.stringify(savedConnections);
+api.renderSplitRuleRows(settings);
+const selects = settings.querySelector("[data-tpg-split-rules]").querySelectorAll("select");
+assert.deepEqual(selects.map(select => select.value), ["B", "g2b", "missing-id"]);
+assert.equal(selects[2].options.at(-1).textContent, "missing-id (연결 확인 필요)");
+assert(!selects[0].options.some(option => option.value === "g2b"));
+assert.equal(JSON.stringify(settings._splitState.rules), originalRules);
+assert.equal(JSON.stringify(settings._splitState.connections), originalConnections);
+settings._splitState.connections = [];
+api.renderSplitRuleRows(settings);
+assert.equal(addSelect.disabled, true);
+assert.deepEqual(addSelect.options.map(option => option.value), [""]);
+settings._splitState.connections = savedConnections;
+settings._splitState.rules = savedRules;
+api.renderSplitRuleRows(settings);
 assert.equal(requests.filter(r => r.url === "/api/connections").length, 1);
 assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, false);
 assert.equal(settings.querySelector("[data-tpg-split-options]").hidden, true);

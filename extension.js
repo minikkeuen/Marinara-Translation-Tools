@@ -855,28 +855,84 @@
     return form.querySelector("[data-tpg-split-settings]");
   }
 
+  // Model-ID classification follows Convenience Suite 1.6.3; only these extension-owned selects are grouped.
+  function groupSplitModelConnections(connections) {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const priority = ["Google", "Anthropic", "OpenAI", "DeepSeek", "GLM", "Kimi"];
+    const modelKey = connection => {
+      const raw = typeof connection.model === "string" ? connection.model.trim() : "";
+      return (raw.split("/").pop() || raw).toLowerCase().replace(/\s+/g, "-")
+        .replace(/^(?:(?:us|eu|apac|global)\.)?anthropic\./, "")
+        .replace(/^ft:/, "").replace(/^openai\./, "").replace(/^meta-llama\./, "");
+    };
+    const companyOf = token => {
+      if (/^(?:gpt|chatgpt|codex)(?:[-_.]|\d|$)|^o[134](?:[-_.:]|$)/.test(token)) return "OpenAI";
+      if (/^claude(?:[-_.]|$)/.test(token)) return "Anthropic";
+      if (/^deepseek(?:[-_.]|$)/.test(token)) return "DeepSeek";
+      if (/^gemini(?:[-_.]|$)/.test(token)) return "Google";
+      if (/^glm(?:[-_.]|\d|$)/.test(token)) return "GLM";
+      if (/^(?:kimi|moonshot)(?:[-_.]|\d|$)/.test(token)) return "Kimi";
+      if (/^(?:llama|muse)(?:[-_.]|\d|$)/.test(token)) return "Meta";
+      if (/^qwen(?:[-_.]|\d|$)/.test(token)) return "Alibaba";
+      if (/^(?:mistral|mixtral|ministral|codestral|magistral)(?:[-_.]|\d|$)/.test(token)) return "Mistral";
+      if (/^grok(?:[-_.]|\d|$)/.test(token)) return "xAI";
+      return "기타";
+    };
+    const rank = label => {
+      const index = priority.indexOf(label);
+      return index < 0 ? priority.length : index;
+    };
+    const groups = new Map();
+    for (const connection of connections) {
+      const model = modelKey(connection);
+      const label = companyOf(model);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push({ connection, model });
+    }
+    return Array.from(groups, ([label, entries]) => ({
+      label,
+      connections: entries.sort((a, b) =>
+        collator.compare(a.model, b.model) ||
+        collator.compare(a.connection.name || "", b.connection.name || "")
+      ).map(entry => entry.connection),
+    })).sort((a, b) =>
+      a.label === b.label ? 0 : a.label === "기타" ? 1 : b.label === "기타" ? -1 :
+        rank(a.label) - rank(b.label) || collator.compare(a.label, b.label)
+    );
+  }
+
+  function populateSplitModelSelect(select, groups, rules, selected, includeEmpty) {
+    const appendOption = (parent, id, name) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      parent.append(option);
+    };
+    if (includeEmpty) appendOption(select, "", "+ 모델 추가");
+    const used = new Set(rules.map(rule => rule.connectionId));
+    for (const group of groups) {
+      const connections = group.connections.filter(connection => connection.id === selected || !used.has(connection.id));
+      if (!connections.length) continue;
+      const parent = document.createElement("optgroup");
+      parent.label = group.label;
+      for (const connection of connections)
+        appendOption(parent, connection.id, [connection.name, connection.model].filter(Boolean).join(" · ") || connection.id);
+      select.append(parent);
+    }
+    if (selected && !Array.from(select.options).some(option => option.value === selected))
+      appendOption(select, selected, selected + " (연결 확인 필요)");
+    select.value = selected || "";
+  }
+
   function renderSplitRuleRows(form) {
     const state = form._splitState;
     const rows = form.querySelector("[data-tpg-split-rules]");
     if (!state?.ready || !rows) return;
     rows.replaceChildren();
     const addSelect = form.querySelector("[data-tpg-split-add]");
-    const appendOption = (select, id, name) => {
-      const option = document.createElement("option");
-      option.value = id;
-      option.textContent = name;
-      select.append(option);
-    };
-    const populate = (select, selected, includeEmpty) => {
-      if (includeEmpty) appendOption(select, "", "+ 모델 추가");
-      for (const connection of state.connections || []) {
-        if (connection.id !== selected && state.rules.some(rule => rule.connectionId === connection.id)) continue;
-        appendOption(select, connection.id, [connection.name, connection.model].filter(Boolean).join(" · ") || connection.id);
-      }
-      if (selected && !Array.from(select.options).some(option => option.value === selected))
-        appendOption(select, selected, selected + " (연결 확인 필요)");
-      select.value = selected || "";
-    };
+    const groups = groupSplitModelConnections(state.connections || []);
+    const populate = (select, selected, includeEmpty) =>
+      populateSplitModelSelect(select, groups, state.rules, selected, includeEmpty);
     for (const [index, rule] of state.rules.entries()) {
       const row = document.createElement("div");
       row.className = "tpg-split-rule";

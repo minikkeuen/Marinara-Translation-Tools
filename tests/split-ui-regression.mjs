@@ -383,6 +383,10 @@ assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.
 run.splitPreviewHidden = true;
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
+preview = { completed: 1, text: "reconciled before final read", canonical: false, reconciled: true };
+api.onSplitPreview(run); api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").textContent, "reconciled before final read");
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, current.source);
 preview = { completed: 0, text: "canonical original", canonical: true };
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);

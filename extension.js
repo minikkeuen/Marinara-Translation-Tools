@@ -1416,7 +1416,7 @@
 
   // Freeze references and prompt per reply; reuse them for every split.
   function createSplitPreparation(run) {
-    const { lease, input } = run;
+    const { lease } = run;
     const scope = currentScope(storedConfig, lease.chatId);
     const config = parseMessageExtra(lease.chat.metadata);
     const preset = storedConfig?.presets.find(item => item.id === scope.incomingPresetId);
@@ -1433,7 +1433,7 @@
     const body = { chatId: lease.chatId, provider: "ai", connectionId: config.translationConnectionId,
       targetLanguage, systemPrompt: composeIncomingPrompt(base, scope.incomingVoiceEnabled, scope.incomingVoicePrompt) };
     return async () => {
-      const targetId = input.regenerateMessageId || input.continueMessageId;
+      const history = [...(run.splitHistory || [])];
       const keepTags = new Set();
       // Shell exclusion tags live outside config. Read without rewriting that key.
       if (typeof marinara.storage.get === "function") {
@@ -1445,30 +1445,15 @@
       }
       let reference = "";
       if (scope.contextEnabled && (scope.contextIncludeOriginal || scope.contextIncludeTranslation)) {
-        try {
-          const response = await originalFetch.call(window, messagesUrl("/api/translate", lease.chatId), {
-            method: "GET", headers: lease.headers, signal: run.abort.signal,
-          });
-          if (!response.ok) throw new Error("Context read failed: " + response.status);
-          const payload = await response.json();
-          const rows = Array.isArray(payload) ? payload : payload.messages || [];
-          const eligible = rows.filter(m => (m.role === "user" || m.role === "assistant") && typeof m.content === "string");
-          const targetIndex = targetId ? eligible.findIndex(m => m.id === targetId) : -1;
-          if (targetId && targetIndex < 0) return null;
-          // Reserve room for the variable source while keeping the reference stable.
-          let remaining = Math.max(0, TRANSLATION_TEXT_MAX - 20000 - glossary.length - 100);
-          const blocks = [];
-          for (const message of (targetIndex >= 0 ? eligible.slice(0, targetIndex) : eligible).slice(-scope.contextMessageCount).reverse()) {
-            const block = formatContextMessage(message, scope);
-            if (!block || block.length + 2 > remaining) continue;
-            blocks.unshift(block);
-            remaining -= block.length + 2;
-          }
-          if (blocks.length) reference = "[Previous Context — Reference Only]\n\n" + blocks.join("\n\n");
-        } catch (error) {
-          if (run.abort.signal.aborted) return null;
-          marinara.log.warn("분할 번역 Context를 불러오지 못했습니다.", error);
+        let remaining = Math.max(0, TRANSLATION_TEXT_MAX - 20000 - glossary.length - 100);
+        const blocks = [];
+        for (const message of history.slice(-scope.contextMessageCount).reverse()) {
+          const block = formatContextMessage(message, scope);
+          if (!block || block.length + 2 > remaining) continue;
+          blocks.unshift(block);
+          remaining -= block.length + 2;
         }
+        if (blocks.length) reference = "[Previous Context — Reference Only]\n\n" + blocks.join("\n\n");
       }
       const prefix = [glossary, reference].filter(Boolean).join("\n\n");
       const systemPrompt = buildSystemPrompt(body, !!reference, scope, !!glossary) +

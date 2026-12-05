@@ -1646,7 +1646,7 @@
     const visibleChatId = readActiveChatId();
     const run = visibleChatId === activeChatId ? splitPreviews.get(visibleChatId) : undefined;
     const preview = run?.split?.preview();
-    if (!preview?.completed || (run.splitPreviewHidden && !preview.canonical) ||
+    if (!preview?.completed || (run.splitPreviewHidden && !preview.canonical && !preview.reconciled) ||
         run.cancelled || run.splitSuperseded || !run.lease.enabled) {
       clearSplitPreview();
       return;

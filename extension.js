@@ -1563,6 +1563,26 @@
       Array.from(candidate.children).filter(child => child.matches(".mari-message-content")).length === 1);
     return hosts.length === 1 ? hosts[0] : null;
   }
+  // Insert a sibling ahead of the native body. CSS hides only that body
+  // while the inline preview is present; removing the preview restores it
+  // without touching React-owned content, styles or persisted messages.
+  function mountSplitPreview(node, target, inline, text, label = true) {
+    const wasInline = node.getAttribute("data-tpg-inline-preview") === "true";
+    if (inline) {
+      const source = Array.from(target.children).find(child => child.matches(".mari-message-content"));
+      if (!source) return;
+      node.setAttribute("data-tpg-inline-preview", "true");
+      if (label) node.setAttribute("data-tpg-preview-label", "true");
+      else node.removeAttribute("data-tpg-preview-label");
+      if (node.parentElement !== target || node.nextElementSibling !== source)
+        target.insertBefore(node, source);
+    } else {
+      node.removeAttribute("data-tpg-inline-preview");
+      node.removeAttribute("data-tpg-preview-label");
+      if (node.parentElement !== target || wasInline) target.append(node);
+    }
+    if (node.textContent !== text) node.textContent = text;
+  }
   function renderSplitPreview() {
     splitPreviewQueued = false;
     if (splitPreviewDisposed) return;
@@ -1595,9 +1615,8 @@
       splitPreviewNode.setAttribute("aria-label", "분할 번역 미리보기");
       splitPreviewNode.setAttribute("data-no-message-quick-edit", "");
     }
-    if (splitPreviewNode.parentElement !== target) target.append(splitPreviewNode);
-    const text = preview.text;
-    if (splitPreviewNode.textContent !== text) splitPreviewNode.textContent = text;
+    mountSplitPreview(splitPreviewNode, target,
+      automaticTranslation.translationDisplayOnly(visibleChatId), preview.text);
   }
   function queueSplitPreview() {
     if (splitPreviewDisposed || splitPreviewQueued) return;
@@ -1619,7 +1638,7 @@
   const partialRows = new Map();
   const partialNodes = new Map();
   function clearPartialNodes() {
-    for (const entry of partialNodes.values()) entry.node.remove();
+    for (const entry of partialNodes.values()) { entry.node.remove(); entry.previewNode?.remove(); }
     partialNodes.clear();
   }
   function resetPartialChat(chatId) {
@@ -1660,19 +1679,23 @@
       clearPartialNodes();
       return;
     }
+    const inline = automaticTranslation.translationDisplayOnly(visibleChatId);
+    const activeRun = splitPreviews.get(visibleChatId);
+    const activeId = activeRun?.split ? activeRun.splitMessageId : undefined;
     for (const [id, entry] of partialNodes) {
-      if (partialRows.get(id) !== entry.state || !entry.node.isConnected ||
+      if (id === activeId || entry.inline !== inline || partialRows.get(id) !== entry.state || !entry.node.isConnected ||
           !entry.row.isConnected || entry.row.getAttribute("data-message-id") !== id ||
           entry.row.getAttribute("aria-busy") === "true" ||
           entry.node.parentElement !== splitDisplayHost(entry.row)) {
         entry.node.remove();
+        entry.previewNode?.remove();
         partialNodes.delete(id);
       }
     }
     if (!partialRows.size) return;
     const messages = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'));
     for (const [id, state] of partialRows) {
-      if (partialNodes.has(id)) continue;
+      if (id === activeId || partialNodes.has(id)) continue;
       const matches = messages.filter(node => node.getAttribute("data-message-id") === id &&
         node.getAttribute("aria-busy") !== "true");
       if (matches.length !== 1) continue;
@@ -1681,11 +1704,19 @@
       const node = document.createElement("div");
       node.className = "tpg-split-retry";
       node.setAttribute("data-no-message-quick-edit", "");
+      let previewNode;
       if (state.savedText) {
         node.className = "tpg-split-preview";
         node.setAttribute("aria-label", "저장된 분할 번역");
-        node.textContent = state.savedText;
+        mountSplitPreview(node, target, inline, state.savedText, false);
       } else {
+        if (inline && state.partial.chunks.some(chunk => chunk.translation !== undefined && chunk.source.trim())) {
+          previewNode = document.createElement("div");
+          previewNode.className = "tpg-split-preview";
+          previewNode.setAttribute("aria-label", "분할 번역 미리보기");
+          previewNode.setAttribute("data-no-message-quick-edit", "");
+          mountSplitPreview(previewNode, target, true, state.partial.chunks.map(MARINARA_SPLIT_WORKER.joinChunk).join(""));
+        }
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = "실패 구간 재시도";
@@ -1716,8 +1747,8 @@
         notice.textContent = state.error || "";
         node.append(button, notice);
       }
-      target.append(node);
-      partialNodes.set(id, { node, state, row: matches[0] });
+      if (!state.savedText) target.append(node);
+      partialNodes.set(id, { node, previewNode, state, row: matches[0], inline });
     }
   }
 
@@ -1750,6 +1781,9 @@
     .tpg-split-retry button:disabled { opacity: .5; cursor: default; }
     .tpg-split-retry span { color: var(--destructive); }
     .tpg-split-preview, .tpg-split-retry { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; align-self: stretch; }
+    .tpg-split-preview[data-tpg-inline-preview="true"] ~ .mari-message-content { display: none !important; }
+    .tpg-split-preview[data-tpg-inline-preview="true"] { margin: 0; padding: 0; border: 0; }
+    .tpg-split-preview[data-tpg-preview-label="true"]::before { content: "번역 미리보기"; display: block; margin-bottom: 6px; font-size: .6875rem; font-weight: 500; color: var(--muted-foreground); }
     .tpg-split-preview { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
     .tpg-context-count { max-width: 130px; }
     .tpg-split-settings, .tpg-split-controls, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
@@ -1806,6 +1840,7 @@
     createSplitPreparation,
     onSplitPreview,
     onPartialRows,
+    onTranslationDisplayChange: chatId => { if (chatId === activeChatId) queueSplitPreview(); },
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive

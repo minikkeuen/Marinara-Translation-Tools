@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -41,6 +42,7 @@ async function fixture({
 } = {}) {
   const requests = [];
   const warnings = [];
+  const partialEvents = [];
   const writes = [];
   const cleanupCallbacks = [];
   let initialConfig;
@@ -129,6 +131,7 @@ async function fixture({
     if (url.pathname.endsWith("/swipes"))
       return response(
         [...swipes.values()].map((item) => ({
+          id: "swipe-" + item.activeSwipeIndex,
           index: item.activeSwipeIndex,
           content: item.content,
           extra: item.extra,
@@ -230,6 +233,7 @@ async function fixture({
     TextDecoder,
     AbortController,
     DOMException,
+    crypto: webcrypto,
   };
   if (fullRuntime) {
     box.document = {
@@ -302,6 +306,7 @@ async function fixture({
         scopeFor: box.api.scopeFor,
         translate: box.api.translate,
         createSplitPreparation: box.api.createSplitPreparation,
+        onPartialRows: (chatId, rows, kind) => partialEvents.push({ chatId, rows: clone(rows), kind }),
         gameSource: box.api.gameSource,
       });
   await automatic.start({ automaticTranslationRecovery: recovery });
@@ -326,6 +331,7 @@ async function fixture({
     calls,
     requests,
     warnings,
+    partialEvents,
     writes,
     metadata,
     swipes,
@@ -794,3 +800,135 @@ for (const options of [
   await f.automatic.cleanup();
 }
 console.log("Streaming split SSE integration, frozen prompt, model routing, thinking filter, canonical rewrite, partial failure and fallback cases passed.");
+
+// A persisted partial can be explicitly retried even after automatic
+// translation has finished. It never reissues a successful chunk.
+async function failedSplitFixture(options = {}) {
+  const f = await fixture({ split: true, ...options });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => {
+    if (f.calls().length === 1) started();
+    else f.flags({ failTranslation: true });
+  });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  assert.equal(f.current().extra.mallangPartialTranslation.source, splitSource);
+  f.flags({ failTranslation: false });
+  f.onTranslate(undefined);
+  return f;
+}
+{
+  const f = await failedSplitFixture();
+  const result = await f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  assert.equal(result.complete, true);
+  assert.equal(f.calls().length, 3);
+  assert(f.calls()[2].body.text.includes(splitTail));
+  assert(!f.calls()[2].body.text.includes(splitFirst));
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.current().extra.mallangPartialTranslation, null);
+  assert(f.partialEvents.some(event => event.kind === "retry"));
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  f.flags({ failTranslation: true });
+  const result = await f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  assert.equal(result.complete, false);
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.current().extra.mallangPartialTranslation.chunks[0].translation, "translated response");
+  assert.equal(f.current().extra.translation, undefined);
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  f.metadata.translationOutputTargetLang = "Korean";
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  assert.equal(f.calls().length, 2);
+  f.metadata.translationOutputTargetLang = "Japanese";
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 1, splitSource));
+  assert.equal(f.calls().length, 2);
+  f.onTranslate(() => f.update("edited after retry started"));
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  assert.equal(f.current().extra.translation, undefined);
+  assert.equal(f.calls().length, 3);
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  let started, release;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const delay = new Promise(resolve => { release = resolve; });
+  f.onTranslate(async () => { started(); await delay; });
+  const retry = f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  await bounded(waiting);
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  f.automatic.pagehide();
+  release();
+  await assert.rejects(retry);
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.current().extra.translation, undefined);
+  await f.automatic.cleanup();
+}
+
+// The exact last connection is bound to the original message hash. A previous
+// marker earlier in the old text must not take precedence on continuation.
+{
+  const f = await fixture({ split: true, splitMeta: {
+    mallangTranslationModelSwitchEnabled: true,
+    mallangTranslationModelSwitchRules: [
+      { connectionId: "A", markers: ["AAA"] }, { connectionId: "B", markers: ["BBB"] },
+    ],
+  }, characterIds: ["a", "b"] });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.deepEqual(f.calls().map(c => c.body.connectionId), ["A", "B"]);
+  assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "B");
+  assert.match(f.current().extra.mallangTranslationModelState.sourceHash, /^[a-f0-9]{64}$/);
+  const continued = splitSource + "\n\nNew paragraph.";
+  await (await f.start([event("token", "New paragraph."), splitSaved(continued), done()],
+    { continueMessageId: "message" })).text();
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.calls()[2].body.connectionId, "B");
+  assert(f.calls()[2].body.text.includes("New paragraph."));
+  assert(!f.calls()[2].body.text.includes(splitFirst));
+  assert.equal(f.current().extra.translationSource, continued);
+  assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "B");
+  // A regenerate targets the new swipe and does not inherit the old reply.
+  await (await f.start([event("token", "Fresh."), splitSaved("Fresh.", 1), done()],
+    { regenerateMessageId: "message" })).text();
+  assert.equal(f.calls().length, 4);
+  assert.equal(f.calls()[3].body.connectionId, "test-connection");
+  assert.equal(f.swipes.get(0).extra.translationSource, continued);
+  assert.equal(f.swipes.get(1).extra.translationSource, "Fresh.");
+  await f.automatic.cleanup();
+}
+
+// Discard/cancel never translates the tail or writes a complete result.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    event("error", "cancelled"),
+  ])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.current().extra.translation, undefined);
+  assert.equal(f.metadata.autoTranslate, true);
+  await f.automatic.cleanup();
+}
+console.log("Explicit partial retries, stale target and duplicate guards, model state inheritance, Merged RP and cancellation passed.");

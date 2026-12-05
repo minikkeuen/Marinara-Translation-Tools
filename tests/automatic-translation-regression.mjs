@@ -43,6 +43,7 @@ async function fixture({
   const requests = [];
   const warnings = [];
   const partialEvents = [];
+  const displayEvents = [];
   const writes = [];
   const cleanupCallbacks = [];
   let initialConfig;
@@ -308,6 +309,7 @@ async function fixture({
         translate: box.api.translate,
         createSplitPreparation: box.api.createSplitPreparation,
         onPartialRows: (chatId, rows, kind) => partialEvents.push({ chatId, rows: clone(rows), kind }),
+        onTranslationDisplayChange: id => displayEvents.push(id),
         gameSource: box.api.gameSource,
       });
   await automatic.start({ automaticTranslationRecovery: recovery });
@@ -333,6 +335,7 @@ async function fixture({
     requests,
     warnings,
     partialEvents,
+    displayEvents,
     writes,
     metadata,
     swipes,
@@ -742,6 +745,35 @@ const bounded = async promise => {
   assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
   assert.equal(f.metadata.autoTranslate, true);
   await f.automatic.cleanup();
+}
+
+// Native translation-only mode is learned from existing metadata reads/writes,
+// including a generation lease, without another HTTP or model request.
+{
+  const f = await fixture({ split: true, splitMeta: { translationDisplayOnly: true } });
+  const before = f.requests.length;
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
+  assert.equal(f.requests.length, before);
+  const response = await f.start([splitSaved("Short."), done()]);
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), true);
+  assert.equal(f.automatic.translationDisplayOnly("chat-b"), false);
+  const beforePatch = f.requests.length;
+  const eventCount = f.displayEvents.length;
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationDisplayOnly: false }),
+  });
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
+  assert.equal(f.requests.length, beforePatch + 1);
+  assert.equal(f.displayEvents.length, eventCount + 1);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationDisplayOnly: true, autoTranslate: true }),
+  });
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), true);
+  await response.text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.current().extra.translationSource, "Short.");
+  await f.automatic.cleanup();
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
 }
 
 // Model a slow final chunk after the upstream SSE has ended. The stock

@@ -49,8 +49,10 @@ function createMarinaraAutomaticTranslation({
     const keys = ["translationProvider", "translationConnectionId", "translationTargetLang", "translationInputTargetLang",
       "translationOutputTargetLang", "translationPrompt", "translationInputPrompt", "translationOutputPrompt",
       "mallangTranslationModelSwitchEnabled", "mallangTranslationModelSwitchRules"];
+    const snapshot = { ...Object.fromEntries(keys.map(key => [key, meta[key]])), game: chat.mode === "game" || meta.chatMode === "game" };
+    const previous = routingMetadata.get(chat.id);
     routingMetadata.delete(chat.id);
-    routingMetadata.set(chat.id, Object.fromEntries(keys.map(key => [key, meta[key]])));
+    routingMetadata.set(chat.id, previous && JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
     if (routingMetadata.size > 16) routingMetadata.delete(routingMetadata.keys().next().value);
   };
   const modelPlan = (meta, provider, connectionId) =>
@@ -683,8 +685,6 @@ function createMarinaraAutomaticTranslation({
     }
     return false;
   };
-  // The retry control supplies an explicit message id, swipe index and source.
-  // Never infer message identity from /api/translate's unscoped text.
   // Stock /translate has chat id, but no message id or role. Route only an
   // identifiable saved assistant source, never an unmatched draft/user input.
   // A cache miss needs one chat read; known OFF/invalid rules need no read.
@@ -713,17 +713,18 @@ function createMarinaraAutomaticTranslation({
       // Match exact source (including the existing Game projection) without
       // guessing message ownership when more than one row is a candidate.
       const matches = rows.filter(row => row.content === value.text ||
-        (row.role === "assistant" && typeof gameSource === "function" && gameSource(row) === value.text));
+        (meta.game && row.role === "assistant" && typeof row.content === "string" && typeof gameSource === "function" && gameSource(row) === value.text));
       if (matches.length !== 1 || matches[0].role !== "assistant" ||
           parse(matches[0].extra).hiddenFromUser === true || parse(matches[0].extra).commandOnly === true) return null;
       if (stopped || routingMetadata.get(chatId) !== meta) return null;
-      return { body: { ...value, connectionId: selected }, rows, chatId };
+      return { body: { ...value, connectionId: selected }, rows, chatId, messageId: matches[0].id };
     } catch (error) {
       marinara.log.warn("모델 전환 설정을 확인하지 못해 기존 번역 연결을 사용합니다.", error);
       return null;
     }
   };
 
+  // Explicit retry identifies the message, active swipe and source.
   const retryPartial = async (chatId, messageId, swipeIndex, source) => {
     await ready;
     if (stopped || !createSplitPreparation || typeof marinara.estimateTextTokens !== "function" ||
@@ -987,7 +988,7 @@ function createMarinaraAutomaticTranslation({
         }
         const routed = await manualRouting(value, input, init);
         if (routed) return fallback(input, { ...init, body: JSON.stringify(routed.body) },
-          { chatId: routed.chatId, historyRows: routed.rows });
+          { chatId: routed.chatId, historyRows: routed.rows, messageId: routed.messageId });
       }
       const mutation = method !== "GET" && pathname.match(/^\/api\/chats\/([^/]+)\/(?:messages(?:\/|$)|metadata$)/);
       if (mutation) {

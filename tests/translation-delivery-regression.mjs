@@ -75,7 +75,7 @@ for (const id of presetIds) {
         assert(!actual.systemPrompt.includes('"마리나라" → "Marinara"'));
         assert.equal(actual.systemPrompt.includes("VOICE-SENTINEL"), incoming && voice);
         assert.equal(actual.systemPrompt.includes("FREE-SENTINEL &lt;era&gt;"), free);
-        assert.equal(actual.systemPrompt.includes("# Previous Context Rules"), incoming && context);
+        assert.equal(actual.systemPrompt.includes("Previous Context is reference only."), incoming && context);
         assert.equal(reads.length - beforeReads, incoming && context ? 1 : 0);
         assert.equal(actual.text.includes("[Previous Context — Reference Only]"), incoming && context);
         if (incoming && context) {
@@ -83,8 +83,8 @@ for (const id of presetIds) {
           assert(actual.text.includes("<translation>이전 번역</translation>"));
           assert(!actual.text.includes("future message"));
           assert(!actual.text.includes("system must be excluded"));
-          assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source"));
-        } else assert(actual.text.endsWith(`[Text to Translate]\n${body.text}`));
+          assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source\n[End Text]"));
+        } else assert(actual.text.endsWith(`[Text to Translate]\n${body.text}\n[End Text]`));
         assert.equal(actual.chatId, body.chatId);
         assert.equal(actual.connectionId, body.connectionId);
         assert(actual.systemPrompt.length <= 5000);
@@ -113,10 +113,10 @@ for (const provider of ["google", "deepl", "deeplx"]) {
 // A history lookup failure preserves the current translation and other extras.
 failHistory = true;
 actual = await send({ provider: "ai", text: "마리나라 current source", targetLanguage: "Korean", systemPrompt: "base" });
-assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source"));
+assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source\n[End Text]"));
 assert(actual.text.includes("[Reference Glossary — Reference Only]"));
 assert(actual.systemPrompt.includes("FREE"));
-assert(!actual.systemPrompt.includes("# Previous Context Rules"));
+assert(!actual.systemPrompt.includes("Previous Context is reference only."));
 assert.equal(warnings.length, 1);
 failHistory = false;
 

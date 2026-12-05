@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -33,9 +34,17 @@ async function fixture({
   recovery = {},
   hidden = false,
   fullRuntime = false,
+  split = false,
+  splitMeta = {},
+  characterIds = ["character-a"],
+  keepTags = "",
+  legacy = false,
 } = {}) {
   const requests = [];
   const warnings = [];
+  const partialEvents = [];
+  let onPreview;
+  const displayEvents = [];
   const writes = [];
   const cleanupCallbacks = [];
   let initialConfig;
@@ -47,6 +56,8 @@ async function fixture({
     translationConnectionId: "test-connection",
     translationOutputTargetLang: "Japanese",
     translationOutputPrompt: "native base {{targetLanguage}}",
+    ...(split ? { mallangTranslationSplitEnabled: true, mallangTranslationSplitStart: 15, mallangTranslationSplitTarget: 10, chatParameters: { customThinkingTags: [{ open: "[reason]", close: "[/reason]" }] } } : {}),
+    ...splitMeta,
   };
   let failSuppression = false;
   let failTranslation = false;
@@ -97,14 +108,14 @@ async function fixture({
       if ((body.autoTranslate === false && failSuppression) || (body.autoTranslate === true && failRestore))
         return response({}, 503);
       Object.assign(metadata, body);
-      return response({ id: "chat-a", mode, metadata: JSON.stringify(metadata) });
+      return response({ id: "chat-a", mode, characterIds, metadata: JSON.stringify(metadata) });
     }
     if (url.pathname === "/api/personal-extensions/test" && method === "PATCH") {
       storageDisabled = body.enabled === false;
       return response({ enabled: !storageDisabled });
     }
     if (url.pathname === "/api/chats/chat-a")
-      return response({ id: "chat-a", mode, metadata: JSON.stringify(metadata) });
+      return response({ id: "chat-a", mode, characterIds, metadata: JSON.stringify(metadata) });
     if (url.pathname === "/api/chats")
       return response([{ id: "chat-a", metadata: JSON.stringify(metadata) }]);
     if (url.pathname === "/api/generate/status/chat-a")
@@ -123,6 +134,7 @@ async function fixture({
     if (url.pathname.endsWith("/swipes"))
       return response(
         [...swipes.values()].map((item) => ({
+          id: "swipe-" + item.activeSwipeIndex,
           index: item.activeSwipeIndex,
           content: item.content,
           extra: item.extra,
@@ -187,10 +199,12 @@ async function fixture({
   const box = {
     marinara: {
       extension: { id: "test" },
+      ...(!legacy ? { estimateTextTokens: text => text.length / 4 } : {}),
       onCleanup(callback) {
         cleanupCallbacks.push(callback);
       },
       storage: {
+        async get() { return { shell: { keepTags } }; },
         async patch(value) {
           writes.push(clone(value));
           return value;
@@ -222,6 +236,7 @@ async function fixture({
     TextDecoder,
     AbortController,
     DOMException,
+    crypto: webcrypto,
   };
   if (fullRuntime) {
     box.document = {
@@ -260,7 +275,7 @@ async function fixture({
     source.replace(
       marker,
       `globalThis.api = {
-    create: createMarinaraAutomaticTranslation, translate: translateAutomaticRequest,
+    create: createMarinaraAutomaticTranslation, translate: translateAutomaticRequest, createSplitPreparation,
     headersFor: requestHeaders, gameSource: MARINARA_GAME_TRANSLATION.buildGameTranslationSource,
     scopeFor: (id) => currentScope(storedConfig, id),
     runtime: () => automaticTranslation,
@@ -293,6 +308,10 @@ async function fixture({
         headersFor: box.api.headersFor,
         scopeFor: box.api.scopeFor,
         translate: box.api.translate,
+        createSplitPreparation: box.api.createSplitPreparation,
+        onPartialRows: (chatId, rows, kind) => partialEvents.push({ chatId, rows: clone(rows), kind }),
+        onSplitPreview: run => onPreview?.(run.split?.preview()),
+        onTranslationDisplayChange: id => displayEvents.push(id),
         gameSource: box.api.gameSource,
       });
   await automatic.start({ automaticTranslationRecovery: recovery });
@@ -317,6 +336,8 @@ async function fixture({
     calls,
     requests,
     warnings,
+    partialEvents,
+    displayEvents,
     writes,
     metadata,
     swipes,
@@ -335,6 +356,7 @@ async function fixture({
     onTranslate(callback) {
       onTranslate = callback;
     },
+    onPreview(callback) { onPreview = callback; },
     async runtimeCleanup() {
       await Promise.all(cleanupCallbacks.map((cleanup) => cleanup()));
     },
@@ -368,11 +390,11 @@ for (const after of [false, true]) {
   const stream = await response.text();
   assert.equal(f.calls().length, 1, "Duplicate saved/done events do not duplicate translation");
   const call = f.calls()[0];
-  assert(call.body.text.endsWith(after ? finalText : original));
+  assert(call.body.text.endsWith("[Text to Translate]\n" + (after ? finalText : original) + "\n[End Text]"));
   for (const value of [
     "VOICE-A",
     "FREE-A",
-    "# Previous Context Rules",
+    "Previous Context is reference only.",
   ])
     assert(call.body.systemPrompt.includes(value), value);
   assert(call.body.text.includes("[Reference Glossary — Reference Only]"));
@@ -487,7 +509,7 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
     ])
   ).text();
   assert.equal(f.calls().length, 1);
-  assert(f.calls()[0].body.text.endsWith(finalText));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\n" + finalText + "\n[End Text]"));
   assert(f.requests.filter((request) => request.url.endsWith("/status/chat-a")).length >= 2);
   await f.automatic.cleanup();
 }
@@ -514,7 +536,7 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
   await old.text();
   await newer.text();
   assert.equal(f.calls().length, 1);
-  assert(f.calls()[0].body.text.endsWith("new continued response"));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\nnew continued response\n[End Text]"));
   assert.equal(f.metadata.autoTranslate, true);
   await f.automatic.cleanup();
 }
@@ -679,3 +701,538 @@ for (const action of ["error", "cancel", "disable", "pagehide"]) {
 console.log(
   "Automatic translation: server suppression/UI projection, all context delivery, post-processing timing, deduplication, continue/regenerate, persistence, recovery and cleanup passed.",
 );
+
+/* Streaming split integration: use the real manifest-loaded worker, real
+ * extension preparation, mocked official chat/translate APIs and fragmented SSE. */
+const splitFirst = "A".repeat(35) + "\n\n";
+const splitTail = "B".repeat(18);
+const splitSource = splitFirst + splitTail;
+const splitSaved = (content, index = 0) => ({
+  event: saved(content, index), update: { content, index },
+});
+const bounded = async (promise, message = "speculative translation never started") => {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), 2000);
+    })]);
+  } finally { clearTimeout(timer); }
+};
+
+// A real speculative request must be made before message_saved/done.
+{
+  const f = await fixture({ split: true, splitMeta: {
+    mallangTranslationModelSwitchEnabled: true,
+    mallangTranslationModelSwitchRules: [{ connectionId: "marked", markers: ["AAA"] }],
+  } });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  const response = await f.start([
+    event("token", "[rea"),
+    event("token", "son]" + "SECRET".repeat(100) + "[/rea"),
+    event("token", "son]" + splitFirst + splitTail),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ]);
+  await response.text();
+  assert.equal(f.calls().length, 2);
+  const calls = f.calls().map(c => c.body);
+  assert.deepEqual(calls.map(c => c.connectionId), ["marked", "marked"]);
+  assert.equal(calls[0].systemPrompt, calls[1].systemPrompt);
+  assert(calls.every(c => c.text.includes('"마리나라" ↔ "Marinara"')));
+  assert(calls.every(c => !c.text.includes("SECRET")));
+  assert(calls[0].text.includes(splitFirst));
+  assert(calls[1].text.includes(splitTail));
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.metadata.autoTranslate, true);
+  await f.automatic.cleanup();
+}
+
+// The native RP cleanup happens before message_saved and done. A completed
+// preview must remain translated even while the final API call is pending.
+{
+  const f = await fixture({ split: true });
+  const streamed = "  " + splitFirst.trimEnd() + " \t\n\n" + splitTail + " ";
+  let shown, replacementShown, savedShown, started, release;
+  const firstShown = new Promise(resolve => { shown = resolve; });
+  const replacementPreview = new Promise(resolve => { replacementShown = resolve; });
+  const savedPreview = new Promise(resolve => { savedShown = resolve; });
+  let reconciledCount = 0;
+  const finalStarted = new Promise(resolve => { started = resolve; });
+  const finalCall = new Promise(resolve => { release = resolve; });
+  let preview;
+  f.onPreview(value => {
+    preview = value;
+    if (value?.completed && !value.reconciled) shown();
+    // Each upstream checkpoint blocks the next event until its preceding
+    // event has actually reached the extension. Native streams may prefetch.
+    if (value?.reconciled && !value.canonical) {
+      if (++reconciledCount === 1) replacementShown();
+      else if (reconciledCount === 2) savedShown();
+    }
+  });
+  f.onTranslate(() => {
+    if (f.calls().length === 2) { started(); return finalCall; }
+  });
+  const response = await f.start([
+    event("token", streamed),
+    { event: event("progress", "streaming"), action: () => bounded(firstShown) },
+    event("content_replace", splitSource),
+    { event: event("progress", "saving"), action: async () => {
+      await bounded(replacementPreview, "replacement preview was not reconciled");
+      assert.equal(preview.reconciled, true);
+      assert.equal(preview.canonical, false);
+      assert.equal(preview.text, "translated response\n\n" + splitTail);
+    } },
+    splitSaved(splitSource),
+    { event: event("progress", "postprocessing"), action: async () => {
+      await bounded(savedPreview, "saved preview was not reconciled");
+      assert.equal(preview.text, "translated response\n\n" + splitTail);
+      assert.equal(f.calls().length, 1);
+    } },
+    done(),
+  ]);
+  const completion = response.text();
+  try {
+    await bounded(finalStarted);
+    assert.equal(preview.text, "translated response\n\n" + splitTail);
+    assert.equal(preview.completed, 1);
+    assert.equal(f.calls().length, 2);
+  } finally { release(); }
+  await completion;
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.calls().length, 2);
+  await f.automatic.cleanup();
+}
+
+// Native translation-only mode is learned from existing metadata reads/writes,
+// including a generation lease, without another HTTP or model request.
+{
+  const f = await fixture({ split: true, splitMeta: { translationDisplayOnly: true } });
+  const before = f.requests.length;
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
+  assert.equal(f.requests.length, before);
+  const response = await f.start([splitSaved("Short."), done()]);
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), true);
+  assert.equal(f.automatic.translationDisplayOnly("chat-b"), false);
+  const beforePatch = f.requests.length;
+  const eventCount = f.displayEvents.length;
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationDisplayOnly: false }),
+  });
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
+  assert.equal(f.requests.length, beforePatch + 1);
+  assert.equal(f.displayEvents.length, eventCount + 1);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationDisplayOnly: true, autoTranslate: true }),
+  });
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), true);
+  await response.text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.current().extra.translationSource, "Short.");
+  await f.automatic.cleanup();
+  assert.equal(f.automatic.translationDisplayOnly("chat-a"), false);
+}
+
+// Model a slow final chunk after the upstream SSE has ended. The stock
+// visible-tab reader disconnects after 20 seconds of silence. Drive only the
+// extension's 10-second transport timer virtually, not the model or network.
+for (const cancel of [false, true]) {
+  const f = await fixture({ split: true });
+  let firstStarted, lastStarted, releaseLast, armed;
+  const firstCall = new Promise(resolve => { firstStarted = resolve; });
+  const finalCallStarted = new Promise(resolve => { lastStarted = resolve; });
+  const lastCall = new Promise(resolve => { releaseLast = resolve; });
+  const timerArmed = new Promise(resolve => { armed = resolve; });
+  let timerId = 0;
+  const timers = new Map();
+  const nativeSet = f.box.marinara.setTimeout;
+  const nativeClear = f.box.marinara.clearTimeout;
+  f.box.marinara.setTimeout = (callback, ms) => {
+    if (ms !== 10_000) return nativeSet(callback, ms);
+    const id = "tail-" + ++timerId;
+    timers.set(id, callback);
+    armed();
+    return id;
+  };
+  f.box.marinara.clearTimeout = id => {
+    if (!timers.delete(id) && !String(id).startsWith("tail-")) nativeClear(id);
+  };
+  f.onTranslate(() => {
+    if (f.calls().length === 1) firstStarted();
+    else { lastStarted(); return lastCall; }
+  });
+  const response = await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ]);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let stream = "";
+  try {
+    while (!stream.includes('"type":"done"')) {
+      const part = await bounded(reader.read());
+      assert.equal(part.done, false);
+      stream += decoder.decode(part.value);
+    }
+    let waiting = reader.read();
+    await bounded(timerArmed);
+    await bounded(finalCallStarted);
+    for (let tick = 0; tick < 3; tick++) {
+      assert.equal(timers.size, 1);
+      const [id, fire] = timers.entries().next().value;
+      timers.delete(id);
+      fire();
+      const part = await bounded(waiting);
+      assert.equal(part.done, false);
+      assert.equal(decoder.decode(part.value), ": keepalive\n\n");
+      assert.equal(f.current().extra.translation, undefined);
+      waiting = reader.read();
+    }
+    assert.equal(f.calls().length, 2, "Keepalive must not issue model requests");
+    if (cancel) {
+      await reader.cancel();
+      assert.equal(timers.size, 0, "Cancel must clear the tail timer");
+      releaseLast();
+      await waiting;
+      await f.automatic.cleanup();
+      assert.equal(f.current().extra.translation, undefined, "Explicit cancellation still prevents persistence");
+    } else {
+      releaseLast();
+      for (let part = await bounded(waiting); !part.done; part = await bounded(reader.read()))
+        stream += decoder.decode(part.value);
+      assert.equal(f.current().extra.translationSource, splitSource);
+      assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+      assert(stream.includes("translated response"), "Publish the saved translation before closing");
+      assert.equal(timers.size, 0, "Successful completion must clear the tail timer");
+      assert.equal(f.metadata.autoTranslate, true);
+    }
+  } finally {
+    releaseLast();
+    await f.automatic.cleanup();
+  }
+}
+console.log("Slow final split: SSE keepalive, persistence, and explicit cancellation passed.");
+
+// Canonical edits reuse only exact successful spans. Changed source is translated once.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  const changed = "changed paragraph\n\n" + splitTail;
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    event("content_replace", changed), splitSaved(changed), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  assert(f.calls()[1].body.text.includes(changed));
+  assert.equal(f.current().extra.translationSource, changed);
+  await f.automatic.cleanup();
+}
+
+// Partial failure preserves successful chunks but never advertises a complete translation.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => {
+    if (f.calls().length === 1) started();
+    else f.flags({ failTranslation: true });
+  });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  const extra = f.current().extra;
+  assert.equal(extra.translation, undefined);
+  assert.equal(extra.mallangPartialTranslation.source, splitSource);
+  assert.equal(extra.mallangPartialTranslation.chunks.map(c => c.source).join(""), splitSource);
+  assert.equal(extra.mallangPartialTranslation.chunks[0].translation, "translated response");
+  assert.equal(extra.mallangPartialTranslation.chunks[1].translation, undefined);
+  await f.automatic.cleanup();
+}
+
+// Short, unsupported and disabled split routes use exactly one final translation.
+for (const options of [
+  { split: false }, { split: true, legacy: true },
+  { split: true, mode: "conversation" },
+  { split: true, characterIds: ["a", "b"], splitMeta: { groupChatMode: "individual" } },
+  { split: true },
+]) {
+  const f = await fixture(options);
+  const body = options.split && !options.legacy && !options.mode && !options.characterIds ? "Short." : splitSource;
+  await (await f.start([event("token", body), splitSaved(body), done()])).text();
+  assert.equal(f.calls().length, 1, JSON.stringify(options));
+  assert.equal(f.current().extra.translationSource, body);
+  await f.automatic.cleanup();
+}
+console.log("Streaming split SSE integration, frozen prompt, model routing, thinking filter, canonical rewrite, partial failure and fallback cases passed.");
+
+// A persisted partial can be explicitly retried even after automatic
+// translation has finished. It never reissues a successful chunk.
+async function failedSplitFixture(options = {}) {
+  const f = await fixture({ split: true, ...options });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => {
+    if (f.calls().length === 1) started();
+    else f.flags({ failTranslation: true });
+  });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.equal(f.calls().length, 2);
+  assert.equal(f.current().extra.mallangPartialTranslation.source, splitSource);
+  f.flags({ failTranslation: false });
+  f.onTranslate(undefined);
+  return f;
+}
+{
+  const f = await failedSplitFixture();
+  const result = await f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  assert.equal(result.complete, true);
+  assert.equal(f.calls().length, 3);
+  assert(f.calls()[2].body.text.includes(splitTail));
+  assert(!f.calls()[2].body.text.includes(splitFirst));
+  assert.equal(f.current().extra.translationSource, splitSource);
+  assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+  assert.equal(f.current().extra.mallangPartialTranslation, null);
+  assert(f.partialEvents.some(event => event.kind === "retry"));
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  f.flags({ failTranslation: true });
+  const result = await f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  assert.equal(result.complete, false);
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.current().extra.mallangPartialTranslation.chunks[0].translation, "translated response");
+  assert.equal(f.current().extra.translation, undefined);
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  f.metadata.translationOutputTargetLang = "Korean";
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  assert.equal(f.calls().length, 2);
+  f.metadata.translationOutputTargetLang = "Japanese";
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 1, splitSource));
+  assert.equal(f.calls().length, 2);
+  f.onTranslate(() => f.update("edited after retry started"));
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  assert.equal(f.current().extra.translation, undefined);
+  assert.equal(f.calls().length, 3);
+  await f.automatic.cleanup();
+}
+{
+  const f = await failedSplitFixture();
+  let started, release;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const delay = new Promise(resolve => { release = resolve; });
+  f.onTranslate(async () => { started(); await delay; });
+  const retry = f.automatic.retryPartial("chat-a", "message", 0, splitSource);
+  await bounded(waiting);
+  await assert.rejects(f.automatic.retryPartial("chat-a", "message", 0, splitSource));
+  f.automatic.pagehide();
+  release();
+  await assert.rejects(retry);
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.current().extra.translation, undefined);
+  await f.automatic.cleanup();
+}
+
+// The exact last connection is bound to the original message hash. A previous
+// marker earlier in the old text must not take precedence on continuation.
+{
+  const f = await fixture({ split: true, splitMeta: {
+    mallangTranslationModelSwitchEnabled: true,
+    mallangTranslationModelSwitchRules: [
+      { connectionId: "A", markers: ["AAA"] }, { connectionId: "B", markers: ["BBB"] },
+    ],
+  }, characterIds: ["a", "b"] });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ])).text();
+  assert.deepEqual(f.calls().map(c => c.body.connectionId), ["A", "B"]);
+  assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "B");
+  assert.match(f.current().extra.mallangTranslationModelState.sourceHash, /^[a-f0-9]{64}$/);
+  const continued = splitSource + "\n\nNew paragraph.";
+  await (await f.start([event("token", "New paragraph."), splitSaved(continued), done()],
+    { continueMessageId: "message" })).text();
+  assert.equal(f.calls().length, 3);
+  assert.equal(f.calls()[2].body.connectionId, "B");
+  assert(f.calls()[2].body.text.includes("New paragraph."));
+  assert(!f.calls()[2].body.text.includes(splitFirst));
+  assert.equal(f.current().extra.translationSource, continued);
+  assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "B");
+  // A regenerate targets the new swipe and does not inherit the old reply.
+  await (await f.start([event("token", "Fresh."), splitSaved("Fresh.", 1), done()],
+    { regenerateMessageId: "message" })).text();
+  assert.equal(f.calls().length, 4);
+  assert.equal(f.calls()[3].body.connectionId, "test-connection");
+  assert.equal(f.swipes.get(0).extra.translationSource, continued);
+  assert.equal(f.swipes.get(1).extra.translationSource, "Fresh.");
+  await f.automatic.cleanup();
+}
+
+// Discard/cancel never translates the tail or writes a complete result.
+{
+  const f = await fixture({ split: true });
+  let started;
+  const firstCall = new Promise(resolve => { started = resolve; });
+  f.onTranslate(() => { if (f.calls().length === 1) started(); });
+  await (await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    event("error", "cancelled"),
+  ])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.current().extra.translation, undefined);
+  assert.equal(f.metadata.autoTranslate, true);
+  await f.automatic.cleanup();
+}
+console.log("Explicit partial retries, stale target and duplicate guards, model state inheritance, Merged RP and cancellation passed.");
+
+
+// The model switch has its own opt-in, independent of split eligibility and
+// timing. Whole-message routing must not start speculative calls.
+const independentRules = {
+  mallangTranslationModelSwitchEnabled: true,
+  mallangTranslationModelSwitchRules: [
+    { connectionId: "priority", markers: ["🌙"] },
+    { connectionId: "secondary", markers: ["☀️"] },
+  ],
+  translationInputTargetLang: "English",
+};
+const markedSource = "☀️ then 🌙 response.";
+for (const options of [
+  { after: false },
+  { after: true },
+  { mode: "conversation" },
+  { characterIds: ["a", "b"], splitMeta: { groupChatMode: "individual" } },
+  { split: true, legacy: true },
+]) {
+  const { splitMeta, ...rest } = options;
+  const f = await fixture({ ...rest, splitMeta: { ...independentRules, ...splitMeta } });
+  await (await f.start([
+    event("token", markedSource.repeat(200)),
+    { event: event("progress", "still generating"), action: () => assert.equal(f.calls().length, 0) },
+    { event: saved(markedSource), update: { content: markedSource, index: 0 } }, done(),
+  ])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.calls()[0].body.connectionId, options.legacy ? "test-connection" : "priority");
+  assert.equal(f.current().extra.translationSource, markedSource);
+  if (!options.legacy) assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "priority");
+  await f.automatic.cleanup();
+}
+
+// Model switch OFF and empty rules keep the base connection, independently
+// of whether streaming split is enabled.
+for (const flags of [
+  { mallangTranslationModelSwitchEnabled: false },
+  { mallangTranslationModelSwitchRules: [] },
+  {},
+]) {
+  const f = await fixture({ split: false, splitMeta: { ...independentRules, ...flags } });
+  const text = flags.mallangTranslationModelSwitchEnabled === false || flags.mallangTranslationModelSwitchRules ? markedSource : "No marker.";
+  await (await f.start([{ event: saved(text), update: { content: text, index: 0 } }, done()])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.calls()[0].body.connectionId, "test-connection");
+  await f.automatic.cleanup();
+}
+
+// A native manual request contains no message id. Require a known assistant
+// source and distinguish input/output signatures; no speculative second model call.
+const manualBody = {
+  chatId: "chat-a", provider: "ai", connectionId: "test-connection",
+  targetLanguage: "Japanese", systemPrompt: "native base {{targetLanguage}}",
+};
+const manual = async (f, text, overrides = {}, requestObject = false) => {
+  const init = { method: "POST", headers: { "Content-Type": "application/json", "x-marinara-csrf": "1" },
+    body: JSON.stringify({ ...manualBody, text, ...overrides }) };
+  const response = await (requestObject
+    ? f.managedFetch(new Request("http://localhost/api/translate", init))
+    : f.managedFetch("/api/translate", init));
+  assert.equal(response.ok, true);
+  await response.json();
+  return f.calls().at(-1).body.connectionId;
+};
+{
+  const f = await fixture({ enabled: false, splitMeta: independentRules });
+  f.update(markedSource);
+  // Existing native metadata read means no extra chat read on subsequent requests.
+  await f.managedFetch("/api/chats/chat-a");
+  const chatReads = () => f.requests.filter(r => r.url === "/api/chats/chat-a").length;
+  const historyReads = () => f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length;
+  const before = chatReads();
+  assert.equal(await manual(f, markedSource), "priority");
+  assert.equal(await manual(f, markedSource, {}, true), "priority");
+  assert.equal(chatReads(), before);
+  const history = historyReads();
+  assert.equal(await manual(f, markedSource, { targetLanguage: "English" }), "test-connection");
+  assert.equal(await manual(f, "No marker."), "test-connection");
+  assert.equal(historyReads(), history);
+  assert.equal(await manual(f, "🌙 unsaved draft"), "test-connection");
+  assert.equal(await manual(f, markedSource, { connectionId: "explicit-other" }), "explicit-other");
+  f.update("previous original");
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ mallangTranslationModelSwitchRules: [{ connectionId: "priority", markers: ["previous"] }] }),
+  });
+  assert.equal(await manual(f, "previous original"), "test-connection", "Ambiguous assistant/user source is not routed");
+  f.update(markedSource);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ ...independentRules, mallangTranslationModelSwitchEnabled: false }),
+  });
+  const disabledReads = historyReads();
+  assert.equal(await manual(f, markedSource), "test-connection");
+  assert.equal(historyReads(), disabledReads);
+  await f.automatic.cleanup();
+}
+{
+  const f = await fixture({ enabled: false, splitMeta: independentRules });
+  f.update(markedSource);
+  const before = f.requests.filter(r => r.url === "/api/chats/chat-a").length;
+  assert.equal(await manual(f, markedSource), "priority");
+  assert.equal(f.requests.filter(r => r.url === "/api/chats/chat-a").length, before + 1);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationInputTargetLang: "Japanese", translationInputPrompt: manualBody.systemPrompt }),
+  });
+  assert.equal(await manual(f, markedSource), "test-connection", "Identical draft/response signature is ambiguous");
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationInputPrompt: "input only" }),
+  });
+  assert.equal(await manual(f, markedSource, { systemPrompt: "input only" }), "test-connection");
+  assert.equal(await manual(f, markedSource), "priority");
+  await f.automatic.cleanup();
+}
+// Exercise the actual window.fetch -> controller -> routedFetch chain;
+// source matching and contextual assembly share a single history read.
+{
+  const f = await fixture({ enabled: false, fullRuntime: true,
+    splitMeta: { ...independentRules, translationOutputTargetLang: "Korean" } });
+  f.update(markedSource);
+  await f.managedFetch("/api/chats/chat-a");
+  const before = f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length;
+  assert.equal(await manual(f, markedSource, { targetLanguage: "Korean" }, true), "priority");
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length, before + 1);
+  assert(f.calls()[0].body.text.includes("[Previous Context — Reference Only]"));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\n" + markedSource + "\n[End Text]"));
+  await f.runtimeCleanup();
+}
+console.log("Independent model switch: whole automatic, manual response, source/direction guards, cache and OFF behavior passed.");

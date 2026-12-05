@@ -482,13 +482,16 @@
       return { text: referenceText, hasContext: false };
     }
     try {
-      const response = await originalFetch.call(window, messagesUrl(input, chatId), {
-        method: "GET",
-        headers: requestHeaders(input, init),
-      });
-      if (!response.ok) throw new Error(`상태 코드 ${response.status}`);
-      const payload = await response.json();
-      const messages = Array.isArray(payload) ? payload : Array.isArray(payload?.messages) ? payload.messages : [];
+      let messages = context.historyRows;
+      if (!Array.isArray(messages)) {
+        const response = await originalFetch.call(window, messagesUrl(input, chatId), {
+          method: "GET",
+          headers: requestHeaders(input, init),
+        });
+        if (!response.ok) throw new Error(`상태 코드 ${response.status}`);
+        const payload = await response.json();
+        messages = Array.isArray(payload) ? payload : Array.isArray(payload?.messages) ? payload.messages : [];
+      }
       const eligible = messages.filter(
         (message) =>
           (message?.role === "user" || message?.role === "assistant") &&
@@ -846,6 +849,246 @@
     return true;
   }
 
+  // These keys are shared with the Shell and belong to chat metadata, not
+  // extension config. Saving an unrelated preset never rewrites them.
+  function splitSettingsFields(form) {
+    return form.querySelector("[data-tpg-split-settings]");
+  }
+
+  // Model-ID classification follows Convenience Suite 1.6.3; only these extension-owned selects are grouped.
+  function groupSplitModelConnections(connections) {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const priority = ["Google", "Anthropic", "OpenAI", "DeepSeek", "GLM", "Kimi"];
+    const modelKey = connection => {
+      const raw = typeof connection.model === "string" ? connection.model.trim() : "";
+      return (raw.split("/").pop() || raw).toLowerCase().replace(/\s+/g, "-")
+        .replace(/^(?:(?:us|eu|apac|global)\.)?anthropic\./, "")
+        .replace(/^ft:/, "").replace(/^openai\./, "").replace(/^meta-llama\./, "");
+    };
+    const companyOf = token => {
+      if (/^(?:gpt|chatgpt|codex)(?:[-_.]|\d|$)|^o[134](?:[-_.:]|$)/.test(token)) return "OpenAI";
+      if (/^claude(?:[-_.]|$)/.test(token)) return "Anthropic";
+      if (/^deepseek(?:[-_.]|$)/.test(token)) return "DeepSeek";
+      if (/^gemini(?:[-_.]|$)/.test(token)) return "Google";
+      if (/^glm(?:[-_.]|\d|$)/.test(token)) return "GLM";
+      if (/^(?:kimi|moonshot)(?:[-_.]|\d|$)/.test(token)) return "Kimi";
+      if (/^(?:llama|muse)(?:[-_.]|\d|$)/.test(token)) return "Meta";
+      if (/^qwen(?:[-_.]|\d|$)/.test(token)) return "Alibaba";
+      if (/^(?:mistral|mixtral|ministral|codestral|magistral)(?:[-_.]|\d|$)/.test(token)) return "Mistral";
+      if (/^grok(?:[-_.]|\d|$)/.test(token)) return "xAI";
+      return "기타";
+    };
+    const rank = label => {
+      const index = priority.indexOf(label);
+      return index < 0 ? priority.length : index;
+    };
+    const groups = new Map();
+    for (const connection of connections) {
+      const model = modelKey(connection);
+      const label = companyOf(model);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push({ connection, model });
+    }
+    return Array.from(groups, ([label, entries]) => ({
+      label,
+      connections: entries.sort((a, b) =>
+        collator.compare(a.model, b.model) ||
+        collator.compare(a.connection.name || "", b.connection.name || "")
+      ).map(entry => entry.connection),
+    })).sort((a, b) =>
+      a.label === b.label ? 0 : a.label === "기타" ? 1 : b.label === "기타" ? -1 :
+        rank(a.label) - rank(b.label) || collator.compare(a.label, b.label)
+    );
+  }
+
+  function populateSplitModelSelect(select, groups, rules, selected, includeEmpty) {
+    const appendOption = (parent, id, name) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      parent.append(option);
+    };
+    if (includeEmpty) appendOption(select, "", "+ 모델 추가");
+    const used = new Set(rules.map(rule => rule.connectionId));
+    for (const group of groups) {
+      const connections = group.connections.filter(connection => connection.id === selected || !used.has(connection.id));
+      if (!connections.length) continue;
+      const parent = document.createElement("optgroup");
+      parent.label = group.label;
+      for (const connection of connections)
+        appendOption(parent, connection.id, [connection.name, connection.model].filter(Boolean).join(" · ") || connection.id);
+      select.append(parent);
+    }
+    if (selected && !Array.from(select.options).some(option => option.value === selected))
+      appendOption(select, selected, selected + " (연결 확인 필요)");
+    select.value = selected || "";
+  }
+
+  function renderSplitRuleRows(form) {
+    const state = form._splitState;
+    const rows = form.querySelector("[data-tpg-split-rules]");
+    if (!state?.ready || !rows) return;
+    rows.replaceChildren();
+    const addSelect = form.querySelector("[data-tpg-split-add]");
+    const groups = groupSplitModelConnections(state.connections || []);
+    const populate = (select, selected, includeEmpty) =>
+      populateSplitModelSelect(select, groups, state.rules, selected, includeEmpty);
+    for (const [index, rule] of state.rules.entries()) {
+      const row = document.createElement("div");
+      row.className = "tpg-split-rule";
+      const header = document.createElement("div");
+      header.className = "tpg-split-rule-header";
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "전환 모델 " + (index + 1));
+      populate(select, rule.connectionId, false);
+      select.addEventListener("change", () => {
+        if (!select.value || state.rules.some((item, i) => i !== index && item.connectionId === select.value)) return;
+        rule.connectionId = select.value;
+        state.dirty = true;
+        renderSplitRuleRows(form);
+      });
+      header.append(select);
+      for (const [label, text, action, disabled] of [
+        ["위로", "↑", () => { [state.rules[index - 1], state.rules[index]] = [state.rules[index], state.rules[index - 1]]; }, index === 0],
+        ["아래로", "↓", () => { [state.rules[index + 1], state.rules[index]] = [state.rules[index], state.rules[index + 1]]; }, index === state.rules.length - 1],
+        ["삭제", "×", () => state.rules.splice(index, 1), false],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.setAttribute("aria-label", "전환 모델 " + (index + 1) + " " + label);
+        button.disabled = disabled;
+        button.addEventListener("click", () => {
+          action();
+          state.dirty = true;
+          renderSplitRuleRows(form);
+        });
+        header.append(button);
+      }
+      const markers = document.createElement("textarea");
+      markers.rows = 2;
+      markers.placeholder = "한 줄에 하나의 전환 표식";
+      markers.setAttribute("aria-label", "전환 모델 " + (index + 1) + " 표식");
+      markers.value = rule.markers.join("\n");
+      markers.addEventListener("input", () => {
+        rule.markers = markers.value.split(/\r?\n/u);
+        state.dirty = true;
+      });
+      row.append(header, markers);
+      rows.append(row);
+    }
+    addSelect.replaceChildren();
+    populate(addSelect, "", true);
+    addSelect.disabled = !state.connections?.some(c => !state.rules.some(r => r.connectionId === c.id));
+  }
+
+  function syncSplitSettings(form) {
+    const state = form._splitState;
+    if (!state?.ready) return;
+    const enabled = state.splitSupported && form.elements.namedItem("splitEnabled").checked;
+    const switchEnabled = form.elements.namedItem("splitModelSwitch").checked;
+    form.querySelector("[data-tpg-split-controls]").hidden = !state.splitSupported;
+    form.querySelector("[data-tpg-split-options]").hidden = !enabled;
+    form.elements.namedItem("splitEnabled").disabled = !state.splitSupported;
+    for (const name of ["splitStart", "splitTarget"])
+      form.elements.namedItem(name).disabled = !enabled;
+    form.elements.namedItem("splitModelSwitch").disabled = false;
+    form.querySelector("[data-tpg-split-switch-options]").hidden = !switchEnabled;
+    const start = Number(form.elements.namedItem("splitStart").value);
+    const target = Number(form.elements.namedItem("splitTarget").value);
+    form.querySelector("[data-tpg-split-remainder]").textContent =
+      MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target)
+        ? "최소 잔여 약 " + MARINARA_SPLIT_TRANSLATION.minimumSplitRemainder(start, target) + "토큰"
+        : "목표 크기는 시작 기준보다 작은 양의 정수여야 합니다.";
+    if (!switchEnabled || state.connections || state.loadingConnections) return;
+    state.loadingConnections = true;
+    void originalFetch.call(window, "/api/connections", { headers: { "X-Marinara-CSRF": "1" } })
+      .then(async response => {
+        if (!response.ok) throw new Error("연결 목록 조회 실패");
+        const payload = await response.json();
+        const connections = Array.isArray(payload) ? payload : payload.connections;
+        state.connections = Array.isArray(connections) ? connections.filter(c => typeof c?.id === "string") : [];
+        if (form._splitState === state) renderSplitRuleRows(form);
+      })
+      .catch(error => {
+        marinara.log.warn("전환 모델 목록을 불러오지 못했습니다.", error);
+        if (form._splitState === state) form.querySelector("[data-tpg-switch-help]").textContent =
+          "모델 목록을 불러오지 못했습니다. 기존 규칙은 유지됩니다.";
+      })
+      .finally(() => { state.loadingConnections = false; });
+  }
+
+  function loadSplitSettings(form) {
+    const fields = splitSettingsFields(form);
+    if (!fields || form._splitState?.chatId === activeChatId) return;
+    const chatId = activeChatId;
+    const state = { chatId, ready: false, dirty: false };
+    form._splitState = state;
+    fields.hidden = true;
+    if (!chatId || typeof MARINARA_SPLIT_TRANSLATION === "undefined" ||
+        typeof MARINARA_SPLIT_WORKER === "undefined" || typeof marinara.estimateTextTokens !== "function") return;
+    void window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } })
+      .then(async response => {
+        if (!response.ok) throw new Error("채팅 설정 조회 실패");
+        const chat = await response.json();
+        if (form._splitState !== state || activeChatId !== chatId) return;
+        const meta = parseMessageExtra(chat.metadata);
+        const ids = Array.isArray(chat.characterIds) ? chat.characterIds : parseMessageExtra(chat.characterIds);
+        state.splitSupported = chat.mode === "roleplay" && meta.chatMode !== "game" &&
+          Array.isArray(ids) && ids.length > 0 && !(ids.length > 1 && meta.groupChatMode === "individual");
+        const cfg = MARINARA_SPLIT_TRANSLATION.splitTranslationConfig(meta);
+        state.rules = MARINARA_SPLIT_WORKER.modelSwitchRules(meta);
+        state.initial = { mallangTranslationSplitEnabled: cfg.enabled, mallangTranslationSplitStart: cfg.start,
+          mallangTranslationSplitTarget: cfg.target, mallangTranslationModelSwitchEnabled: meta.mallangTranslationModelSwitchEnabled === true,
+          mallangTranslationModelSwitchRules: JSON.parse(JSON.stringify(state.rules)) };
+        state.ready = true;
+        fields.hidden = false;
+        form.elements.namedItem("splitEnabled").checked = cfg.enabled;
+        form.elements.namedItem("splitStart").value = String(cfg.start);
+        form.elements.namedItem("splitTarget").value = String(cfg.target);
+        form.elements.namedItem("splitModelSwitch").checked = state.initial.mallangTranslationModelSwitchEnabled;
+        renderSplitRuleRows(form);
+        syncSplitSettings(form);
+      })
+      .catch(error => marinara.log.warn("분할 번역 설정을 불러오지 못했습니다.", error));
+  }
+
+  function collectSplitSettings(form) {
+    const state = form._splitState;
+    if (!state?.ready || !state.dirty || state.chatId !== activeChatId) return null;
+    const next = {
+      mallangTranslationModelSwitchEnabled: form.elements.namedItem("splitModelSwitch").checked,
+      mallangTranslationModelSwitchRules: MARINARA_SPLIT_WORKER.modelSwitchRules({ mallangTranslationModelSwitchRules: state.rules }),
+    };
+    if (state.splitSupported) {
+      const enabled = form.elements.namedItem("splitEnabled").checked;
+      const start = Number(form.elements.namedItem("splitStart").value);
+      const target = Number(form.elements.namedItem("splitTarget").value);
+      if (enabled && !MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target))
+        throw new Error("분할 번역의 목표 크기는 시작 기준보다 작은 양의 정수여야 합니다.");
+      next.mallangTranslationSplitEnabled = enabled;
+      if (MARINARA_SPLIT_TRANSLATION.validSplitSizes(start, target)) {
+        next.mallangTranslationSplitStart = start;
+        next.mallangTranslationSplitTarget = target;
+      }
+    }
+    const patch = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(state.initial[key])));
+    return Object.keys(patch).length ? { state, patch } : null;
+  }
+
+  async function saveSplitSettings(change) {
+    if (!change) return;
+    const { state, patch } = change;
+    const response = await window.fetch("/api/chats/" + encodeURIComponent(state.chatId) + "/metadata", {
+      method: "PATCH", headers: { "Content-Type": "application/json", "X-Marinara-CSRF": "1" },
+      body: JSON.stringify(patch),
+    });
+    if (!response.ok) throw new Error("번역 설정 저장 실패 (" + response.status + ")");
+    Object.assign(state.initial, patch);
+    state.dirty = false;
+  }
+
   function populateForm(form) {
     if (!storedConfig) return;
     const scope = currentScope();
@@ -864,6 +1107,7 @@
     form.elements.namedItem("contextIncludeUserInput").checked = scope.contextIncludeUserInput;
     form.elements.namedItem("contextMessageCount").value = String(scope.contextMessageCount);
     form.elements.namedItem("translateAfterPostProcessing").checked = scope.translateAfterPostProcessing;
+    loadSplitSettings(form);
     form._originalPrompts = {
       outgoing: scope.outgoingOriginalPrompt,
       incoming: scope.incomingOriginalPrompt,
@@ -989,6 +1233,31 @@
         <input type="checkbox" name="translateAfterPostProcessing" aria-label="후처리 후 번역">
       </label>
       <p class="tpg-help">자동번역 ON 시 확장이 번역합니다. 켜면 후처리 완료 후 최종 응답을, 끄면 응답 저장 직후의 내용을 번역합니다.</p>
+      <div class="tpg-split-settings" data-tpg-split-settings hidden>
+        <div class="tpg-split-controls" data-tpg-split-controls>
+          <label class="tpg-toggle-row">
+            <strong>스트리밍 분할 번역</strong>
+            <input type="checkbox" name="splitEnabled" aria-label="스트리밍 분할 번역">
+          </label>
+          <p class="tpg-help">AI 자동 번역이 켜진 일반·Merged RP에서 원문 생성 중 문단 단위로 번역합니다. 분할 번역은 최종 원문을 확인한 뒤 저장합니다.</p>
+          <div class="tpg-split-options" data-tpg-split-options hidden>
+            <div class="tpg-split-sizes">
+              <label class="tpg-field">시작 기준 (토큰)<input type="number" name="splitStart" step="1" min="2" disabled></label>
+              <label class="tpg-field">목표 크기 (토큰)<input type="number" name="splitTarget" step="1" min="1" disabled></label>
+            </div>
+            <p class="tpg-help" data-tpg-split-remainder></p>
+          </div>
+        </div>
+        <label class="tpg-toggle-row">
+          <strong>자동 모델 전환</strong>
+          <input type="checkbox" name="splitModelSwitch" aria-label="자동 모델 전환">
+        </label>
+        <div class="tpg-split-switch-options" data-tpg-split-switch-options hidden>
+          <p class="tpg-help" data-tpg-switch-help>원문에 포함된 표식에 따라 번역 모델을 자동으로 선택합니다.</p>
+          <div data-tpg-split-rules></div>
+          <select class="tpg-standalone-select" data-tpg-split-add aria-label="전환 모델 추가"></select>
+        </div>
+      </div>
       <h5 class="tpg-section-title">공용 프리셋 관리</h5>
       <select class="tpg-standalone-select" name="managePresetId" aria-label="관리할 프리셋"></select>
       <div class="tpg-preset-editor" data-tpg-preset-editor hidden>
@@ -1040,6 +1309,21 @@
       void updatePresetCatalog(form, false);
     });
 
+    for (const name of ["splitEnabled", "splitStart", "splitTarget", "splitModelSwitch"]) {
+      form.elements.namedItem(name).addEventListener("input", () => {
+        if (!form._splitState?.ready) return;
+        form._splitState.dirty = true;
+        syncSplitSettings(form);
+      });
+    }
+    form.querySelector("[data-tpg-split-add]").addEventListener("change", event => {
+      const state = form._splitState;
+      const id = event.target.value;
+      if (!state?.ready || !id || state.rules.some(rule => rule.connectionId === id)) return;
+      state.rules.push({ connectionId: id, markers: [] });
+      state.dirty = true;
+      renderSplitRuleRows(form);
+    });
     form.elements.namedItem("managePresetId").addEventListener("change", () => {
       const id = form.elements.namedItem("managePresetId").value;
       const preset = form._presets.find((candidate) => candidate.id === id);
@@ -1128,6 +1412,9 @@
         setStatus(form, "모든 사용자 정의 프리셋의 이름과 프롬프트를 입력하세요.", "error");
         return;
       }
+      let splitChange;
+      try { splitChange = collectSplitSettings(form); }
+      catch (error) { setStatus(form, error.message, "error"); return; }
       const voiceEnabled = form.elements.namedItem("incomingVoiceEnabled").checked;
       if (!syncIncomingVoiceToNative(form, voiceEnabled) && voiceEnabled) return;
       if (!applyPreset(form, "outgoing", false) || !applyPreset(form, "incoming", false)) return;
@@ -1161,6 +1448,7 @@
       }
       try {
         await saveConfig(next);
+        await saveSplitSettings(splitChange);
         setStatus(form, "저장했습니다.", "success");
       } catch (error) {
         setStatus(form, error instanceof Error ? error.message : "설정을 저장하지 못했습니다.", "error");
@@ -1192,6 +1480,102 @@
     }
   }
 
+  // Freeze references and prompt per reply; reuse them for every split.
+  function createSplitPreparation(run) {
+    const { lease } = run;
+    const scope = currentScope(storedConfig, lease.chatId);
+    const config = parseMessageExtra(lease.chat.metadata);
+    const preset = storedConfig?.presets.find(item => item.id === scope.incomingPresetId);
+    const nativePrompt = config.translationOutputPrompt === undefined
+      ? config.translationPrompt : config.translationOutputPrompt;
+    const voice = MARINARA_TRANSLATION_REFERENCE_RENDERERS.characterVoice(scope.incomingVoicePrompt.trim());
+    let base = preset?.replace ? preset.prompt : nativePrompt?.trim() || BASE_PROMPT;
+    if (base.endsWith(voice)) base = base.slice(0, -voice.length).trimEnd();
+    const targetLanguage = config.translationOutputTargetLang?.trim() || config.translationTargetLang?.trim() || "en";
+    const pairs = parseGlossary(scope.glossary);
+    const glossary = pairs.length ? MARINARA_TRANSLATION_REFERENCE_RENDERERS.glossary(
+      targetLanguage, [], pairs.map(pair => '"' + pair.left + '" ↔ "' + pair.right + '"')
+    ) : "";
+    const body = { chatId: lease.chatId, provider: "ai", connectionId: config.translationConnectionId,
+      targetLanguage, systemPrompt: composeIncomingPrompt(base, scope.incomingVoiceEnabled, scope.incomingVoicePrompt) };
+    return async () => {
+      const history = [...(run.splitHistory || [])];
+      const keepTags = new Set();
+      // Shell exclusion tags live outside config. Read without rewriting that key.
+      if (typeof marinara.storage.get === "function") {
+        const storage = await marinara.storage.get();
+        for (const part of String(storage?.shell?.keepTags || "").split(/[\s,;]+/)) {
+          const match = /^(?:<([a-z][\w:-]*)>|([a-z][\w:-]*))$/i.exec(part);
+          if (match) keepTags.add((match[1] || match[2]).toLowerCase());
+        }
+      }
+      let reference = "";
+      if (scope.contextEnabled && (scope.contextIncludeOriginal || scope.contextIncludeTranslation)) {
+        let remaining = Math.max(0, TRANSLATION_TEXT_MAX - 20000 - glossary.length - 100);
+        const blocks = [];
+        for (const message of history.slice(-scope.contextMessageCount).reverse()) {
+          const block = formatContextMessage(message, scope);
+          if (!block || block.length + 2 > remaining) continue;
+          blocks.unshift(block);
+          remaining -= block.length + 2;
+        }
+        if (blocks.length) reference = "[Previous Context — Reference Only]\n\n" + blocks.join("\n\n");
+      }
+      const prefix = [glossary, reference].filter(Boolean).join("\n\n");
+      const systemPrompt = buildSystemPrompt(body, !!reference, scope, !!glossary) +
+        (keepTags.size ? "\n\nPreserve all numbered placeholders such as ⟦1⟧ exactly once and in their original order. Do not translate them." : "");
+      if (systemPrompt.length > SYSTEM_PROMPT_MAX)
+        throw new TranslationLimitError("systemPrompt", systemPrompt.length, SYSTEM_PROMPT_MAX);
+      return {
+        keepTags,
+        async translate(source, signal, connectionId) {
+          signal.throwIfAborted();
+          const kept = [];
+          let text = "", plain = "", at = 0;
+          for (const [start, end] of MARINARA_SPLIT_TRANSLATION.keptRanges(source, keepTags)) {
+            kept.push(source.slice(start, end));
+            plain += source.slice(at, start);
+            text += source.slice(at, start) + "⟦" + kept.length + "⟧";
+            at = end;
+          }
+          text += source.slice(at);
+          plain += source.slice(at);
+          if (kept.length && !plain.trim()) return source;
+          const wrapped = prefix ? prefix + "\n\n[Text to Translate]\n" + text + "\n[End Text]" : text;
+          if (wrapped.length > TRANSLATION_TEXT_MAX)
+            throw new TranslationLimitError("text", wrapped.length, TRANSLATION_TEXT_MAX);
+          const response = await originalFetch.call(window, "/api/translate", {
+            method: "POST", headers: lease.headers, signal,
+            body: JSON.stringify({ ...body, text: wrapped, systemPrompt, connectionId: connectionId || body.connectionId }),
+          });
+          if (!response.ok) {
+            const failure = await response.json().catch(() => null);
+            throw new Error(failure?.error || "분할 번역 요청 실패 (" + response.status + ")");
+          }
+          signal.throwIfAborted();
+          const result = await response.json();
+          if (typeof result.translatedText !== "string" || !result.translatedText.trim())
+            throw new Error("분할 번역 결과가 비어 있습니다.");
+          const used = new Set();
+          let translated = result.translatedText.replace(/⟦(\d+)⟧/g, (match, n) => {
+            if (!kept.length) return match;
+            const index = Number(n) - 1;
+            if (!kept[index] || used.has(index)) return "";
+            used.add(index);
+            return kept[index];
+          });
+          const missing = kept.map((_, i) => i).filter(i => !used.has(i));
+          if (missing.length) {
+            const leading = missing.filter(i => source.trimStart().startsWith(kept[i]));
+            translated = [...leading.map(i => kept[i]), translated.trim(),
+              ...missing.filter(i => !leading.includes(i)).map(i => kept[i])].filter(Boolean).join("\n\n");
+          }
+          return translated;
+        },
+      };
+    };
+  }
+
   async function translateAutomaticRequest(body, headers, signal, messageId) {
     const scope = currentScope(storedConfig, body.chatId);
     if (body.provider === "ai") {
@@ -1211,15 +1595,231 @@
     return response.json();
   }
 
+  // Temporary, plain-text preview. The Engine's canonical message and React
+  // translation store are never overwritten by streamed fragments.
+  const splitPreviews = new Map();
+  let splitPreviewNode;
+  let splitPreviewQueued = false;
+  let splitPreviewDisposed = false;
+  function clearSplitPreview() {
+    splitPreviewNode?.remove();
+    splitPreviewNode = undefined;
+  }
+  // Official 2.5.3 RP rows are horizontal (avatar + message body). The
+  // translation belongs to the text column inside the bubble, not the row.
+  // Support both the standard bubble and the optional inner avatar rail.
+  // Fail closed for unknown/ambiguous layouts instead of squeezing the row.
+  function splitDisplayHost(row) {
+    const bodies = Array.from(row.children).filter(child => child.matches(".mari-roleplay-message-body"));
+    if (bodies.length !== 1) return null;
+    const bubbles = Array.from(bodies[0].children).filter(child => child.matches(".mari-rp-bubble"));
+    if (bubbles.length !== 1) return null;
+    const candidates = Array.from(bubbles[0].children).flatMap(child => [child, ...Array.from(child.children)]);
+    const hosts = candidates.filter(candidate =>
+      Array.from(candidate.children).filter(child => child.matches(".mari-message-content")).length === 1);
+    return hosts.length === 1 ? hosts[0] : null;
+  }
+  // Insert a sibling ahead of the native body. CSS hides only that body
+  // while the inline preview is present; removing the preview restores it
+  // without touching React-owned content, styles or persisted messages.
+  function mountSplitPreview(node, target, inline, text, label = true) {
+    const wasInline = node.getAttribute("data-tpg-inline-preview") === "true";
+    if (inline) {
+      const source = Array.from(target.children).find(child => child.matches(".mari-message-content"));
+      if (!source) return;
+      node.setAttribute("data-tpg-inline-preview", "true");
+      if (label) node.setAttribute("data-tpg-preview-label", "true");
+      else node.removeAttribute("data-tpg-preview-label");
+      if (node.parentElement !== target || node.nextElementSibling !== source)
+        target.insertBefore(node, source);
+    } else {
+      node.removeAttribute("data-tpg-inline-preview");
+      node.removeAttribute("data-tpg-preview-label");
+      if (node.parentElement !== target || wasInline) target.append(node);
+    }
+    if (node.textContent !== text) node.textContent = text;
+  }
+  function renderSplitPreview() {
+    splitPreviewQueued = false;
+    if (splitPreviewDisposed) return;
+    renderPartialRows();
+    const visibleChatId = readActiveChatId();
+    const run = visibleChatId === activeChatId ? splitPreviews.get(visibleChatId) : undefined;
+    const preview = run?.split?.preview();
+    if (!preview?.completed || (run.splitPreviewHidden && !preview.canonical && !preview.reconciled) ||
+        run.cancelled || run.splitSuperseded || !run.lease.enabled) {
+      clearSplitPreview();
+      return;
+    }
+    const rows = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'));
+    const busy = rows.filter(node => node.getAttribute("aria-busy") === "true");
+    const saved = run.splitMessageId ? rows.filter(node => node.getAttribute("data-message-id") === run.splitMessageId) : [];
+    // A new RP reply retains the __streaming__ row even after message_saved.
+    // Prefer its single live row during the handoff; never guess from an
+    // unrelated busy row, or from duplicated saved IDs.
+    const live = busy.length === 1 && busy[0].getAttribute("data-message-id") === "__streaming__" &&
+      (!run.splitExpected && !run.input?.regenerateMessageId && !run.input?.continueMessageId) ? busy[0] : null;
+    const matches = run.splitMessageId
+      ? saved.length > 1 ? [] : live ? [live] : saved
+      : busy;
+    if (matches.length !== 1) { clearSplitPreview(); return; }
+    const target = splitDisplayHost(matches[0]);
+    if (!target) { clearSplitPreview(); return; }
+    if (!splitPreviewNode) {
+      splitPreviewNode = document.createElement("div");
+      splitPreviewNode.className = "tpg-split-preview";
+      splitPreviewNode.setAttribute("aria-label", "분할 번역 미리보기");
+      splitPreviewNode.setAttribute("data-no-message-quick-edit", "");
+    }
+    mountSplitPreview(splitPreviewNode, target,
+      automaticTranslation.translationDisplayOnly(visibleChatId), preview.text);
+  }
+  function queueSplitPreview() {
+    if (splitPreviewDisposed || splitPreviewQueued) return;
+    splitPreviewQueued = true;
+    marinara.setTimeout(renderSplitPreview, 0);
+  }
+  function onSplitPreview(run) {
+    const id = run.lease.chatId;
+    // A rewrite hides speculative text until the worker has reconciled
+    // against the persisted source. Retain the run for that canonical preview.
+    if (run.split && !run.splitSuperseded) splitPreviews.set(id, run);
+    else if (splitPreviews.get(id) === run) splitPreviews.delete(id);
+    if (activeChatId === id) queueSplitPreview();
+  }
+
+  // Only failed messages get a retry control. Observe native transcript reads;
+  // don't introduce a task list, polling, or a second persistent translation store.
+  let partialChatId;
+  const partialRows = new Map();
+  const partialNodes = new Map();
+  function clearPartialNodes() {
+    for (const entry of partialNodes.values()) { entry.node.remove(); entry.previewNode?.remove(); }
+    partialNodes.clear();
+  }
+  function resetPartialChat(chatId) {
+    if (partialChatId === chatId) return;
+    clearPartialNodes();
+    partialRows.clear();
+    partialChatId = chatId;
+  }
+  function onPartialRows(chatId, rows, kind) {
+    if (splitPreviewDisposed || readActiveChatId() !== chatId) return;
+    resetPartialChat(chatId);
+    if (kind === "invalidate") {
+      if (!rows.length) partialRows.clear();
+      else for (const row of rows) partialRows.delete(row.id);
+    } else {
+      for (const row of rows) {
+        if (typeof row?.id !== "string") continue;
+        const extra = parseMessageExtra(row.extra);
+        const partial = MARINARA_SPLIT_WORKER.readPartialTranslation(row, extra);
+        if (partial) {
+          const old = partialRows.get(row.id);
+          if (old?.row.content === row.content && old.row.activeSwipeIndex === row.activeSwipeIndex &&
+              JSON.stringify(old.partial) === JSON.stringify(partial)) continue;
+          partialRows.set(row.id, { row, partial });
+        } else if (kind === "retry" && extra.translationSource === row.content &&
+            typeof extra.translation === "string" && extra.translation.trim() && extra.translationHidden !== true) {
+          // The stock host does not expose a query-cache invalidation API to
+          // extensions. Show the saved result until its next native read.
+          partialRows.set(row.id, { row, savedText: extra.translation });
+        } else partialRows.delete(row.id);
+      }
+    }
+    queueSplitPreview();
+  }
+  function renderPartialRows() {
+    const visibleChatId = readActiveChatId();
+    if (visibleChatId !== partialChatId || visibleChatId !== activeChatId) {
+      clearPartialNodes();
+      return;
+    }
+    const inline = automaticTranslation.translationDisplayOnly(visibleChatId);
+    const activeRun = splitPreviews.get(visibleChatId);
+    const activeId = activeRun?.split ? activeRun.splitMessageId : undefined;
+    for (const [id, entry] of partialNodes) {
+      if (id === activeId || entry.inline !== inline || partialRows.get(id) !== entry.state || !entry.node.isConnected ||
+          !entry.row.isConnected || entry.row.getAttribute("data-message-id") !== id ||
+          entry.row.getAttribute("aria-busy") === "true" ||
+          entry.node.parentElement !== splitDisplayHost(entry.row) ||
+          (entry.previewNode && entry.previewNode.parentElement !== entry.node.parentElement)) {
+        entry.node.remove();
+        entry.previewNode?.remove();
+        partialNodes.delete(id);
+      }
+    }
+    if (!partialRows.size) return;
+    const messages = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'));
+    for (const [id, state] of partialRows) {
+      if (id === activeId || partialNodes.has(id)) continue;
+      const matches = messages.filter(node => node.getAttribute("data-message-id") === id &&
+        node.getAttribute("aria-busy") !== "true");
+      if (matches.length !== 1) continue;
+      const target = splitDisplayHost(matches[0]);
+      if (!target) continue;
+      const node = document.createElement("div");
+      node.className = "tpg-split-retry";
+      node.setAttribute("data-no-message-quick-edit", "");
+      let previewNode;
+      if (state.savedText) {
+        node.className = "tpg-split-preview";
+        node.setAttribute("aria-label", "저장된 분할 번역");
+        mountSplitPreview(node, target, inline, state.savedText, false);
+      } else {
+        if (inline && state.partial.chunks.some(chunk => chunk.translation !== undefined && chunk.source.trim())) {
+          previewNode = document.createElement("div");
+          previewNode.className = "tpg-split-preview";
+          previewNode.setAttribute("aria-label", "분할 번역 미리보기");
+          previewNode.setAttribute("data-no-message-quick-edit", "");
+          mountSplitPreview(previewNode, target, true, state.partial.chunks.map(MARINARA_SPLIT_WORKER.joinChunk).join(""));
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "실패 구간 재시도";
+        const notice = document.createElement("span");
+        notice.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          if (state.busy || partialRows.get(id) !== state || readActiveChatId() !== visibleChatId) return;
+          state.busy = true;
+          button.disabled = true;
+          notice.textContent = "";
+          try {
+            const result = await automaticTranslation.retryPartial(visibleChatId, id, state.row.activeSwipeIndex ?? 0, state.row.content);
+            if (!result.complete) {
+              const next = partialRows.get(id);
+              if (next) next.error = result.error || "일부 구간 번역에 실패했습니다.";
+              notice.textContent = next?.error || "";
+            }
+          } catch (error) {
+            state.error = error instanceof Error ? error.message : String(error);
+            notice.textContent = state.error;
+          } finally {
+            state.busy = false;
+            button.disabled = false;
+            queueSplitPreview();
+          }
+        });
+        button.disabled = !!state.busy;
+        notice.textContent = state.error || "";
+        node.append(button, notice);
+      }
+      if (!state.savedText) target.append(node);
+      partialNodes.set(id, { node, previewNode, state, row: matches[0], inline });
+    }
+  }
+
   const style = document.createElement("style");
   style.dataset.translationPresetsGlossary = marinara.extension.id;
   style.textContent = `
-    [${PANEL_ATTRIBUTE}] { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
-    .tpg-form { display: grid; gap: 10px; color: var(--foreground); font-family: inherit; }
+    [${PANEL_ATTRIBUTE}] { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+    .tpg-form { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; gap: 10px; color: var(--foreground); font-family: inherit; }
     .tpg-limit-notice { position: fixed; right: 16px; bottom: 16px; z-index: 10000; display: flex; align-items: start; gap: 12px; max-width: min(440px, calc(100vw - 32px)); border: 1px solid var(--destructive); border-radius: 9px; background: var(--background); padding: 12px; color: var(--foreground); font: inherit; font-size: .75rem; line-height: 1.5; box-shadow: 0 4px 16px #0003; }
     .tpg-limit-notice button { flex: none; border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); padding: 4px 8px; color: var(--foreground); font: inherit; cursor: pointer; }
     .tpg-section-title { margin: 6px 0 -2px; color: var(--foreground); font-size: .75rem; font-weight: 700; line-height: 1.35; }
     .tpg-preset-editor { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in oklch, var(--secondary) 62%, transparent); padding: 10px; }
+    .tpg-form > *, .tpg-split-sizes > *, .tpg-split-rule-header, [data-tpg-split-rules] { min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .tpg-preset-editor, .tpg-incoming-voice, .tpg-free-context, .tpg-context-options, .tpg-split-settings, .tpg-split-controls, .tpg-split-options, .tpg-split-switch-options, .tpg-split-rule, .tpg-field { grid-template-columns: minmax(0, 1fr); min-width: 0; }
     .tpg-preset-editor[hidden] { display: none; }
     .tpg-toggle-row { display: inline-flex; align-items: center; justify-self: start; gap: 7px; padding-block: 1px; cursor: pointer; }
     .tpg-toggle-row strong { color: var(--foreground); font-size: .6875rem; font-weight: 650; }
@@ -1233,16 +1833,36 @@
     .tpg-context-options[hidden] { display: none; }
     .tpg-context-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
     .tpg-context-toggles .tpg-toggle-row { font-size: .6875rem; color: var(--muted-foreground); }
+    .tpg-split-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: .75rem; }
+    .tpg-split-retry button { border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); color: var(--foreground); padding: 4px 8px; cursor: pointer; font: inherit; }
+    .tpg-split-retry button:disabled { opacity: .5; cursor: default; }
+    .tpg-split-retry span { color: var(--destructive); }
+    .tpg-split-preview, .tpg-split-retry { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; align-self: stretch; }
+    .tpg-split-preview[data-tpg-inline-preview="true"] ~ .mari-message-content { display: none !important; }
+    .tpg-split-preview[data-tpg-inline-preview="true"] { margin: 0; padding: 0; border: 0; }
+    .tpg-split-preview[data-tpg-preview-label="true"]::before { content: "번역 미리보기"; display: block; margin-bottom: 6px; font-size: .6875rem; font-weight: 500; color: var(--muted-foreground); }
+    .tpg-split-preview { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
     .tpg-context-count { max-width: 130px; }
+    .tpg-split-settings, .tpg-split-controls, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
+    .tpg-split-settings[hidden], .tpg-split-controls[hidden], .tpg-split-options[hidden], .tpg-split-switch-options[hidden] { display: none; }
+    .tpg-split-options, .tpg-split-switch-options { padding-left: 22px; }
+    .tpg-split-sizes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .tpg-split-rule { display: grid; gap: 5px; margin-bottom: 6px; }
+    .tpg-split-rule-header { display: flex; gap: 4px; align-items: center; }
+    .tpg-split-rule-header select { flex: 1 1 0%; width: 0; min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .tpg-split-rule textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; resize: vertical; }
+    .tpg-split-rule textarea, .tpg-split-rule select { background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; font: inherit; padding: 6px; font-size: .75rem; }
+    .tpg-split-rule button { flex: 0 0 auto; background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+    .tpg-split-rule button:disabled { opacity: .4; cursor: default; }
     .tpg-field { display: grid; gap: 4px; color: var(--muted-foreground); font-size: .6875rem; font-weight: 600; }
-    .tpg-field input, .tpg-field select, .tpg-field textarea, .tpg-standalone-textarea, .tpg-standalone-select { width: 100%; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; outline: none; background: var(--secondary); padding: 8px 10px; color: var(--foreground); font: inherit; font-size: .75rem; font-weight: 400; line-height: 1.45; }
+    .tpg-field input, .tpg-field select, .tpg-field textarea, .tpg-standalone-textarea, .tpg-standalone-select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid transparent; border-radius: 8px; outline: none; background: var(--secondary); padding: 8px 10px; color: var(--foreground); font: inherit; font-size: .75rem; font-weight: 400; line-height: 1.45; }
     .tpg-field textarea::placeholder, .tpg-standalone-textarea::placeholder { color: var(--muted-foreground); opacity: .65; }
     .tpg-field textarea { min-height: 76px; resize: vertical; }
     .tpg-standalone-textarea { min-height: 60px; resize: vertical; }
     .tpg-field input:focus, .tpg-field select:focus, .tpg-field textarea:focus, .tpg-standalone-textarea:focus, .tpg-standalone-select:focus { border-color: color-mix(in oklch, var(--primary) 50%, transparent); box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 18%, transparent); }
     .tpg-field input[readonly], .tpg-field textarea[readonly] { opacity: .72; cursor: default; }
     .tpg-actions, .tpg-actions-left, .tpg-upgrade-choice { display: flex; align-items: center; gap: 7px; }
-    .tpg-actions { justify-content: space-between; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    .tpg-actions { min-width: 0; max-width: 100%; justify-content: space-between; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
     .tpg-actions [hidden] { display: none; }
     .tpg-actions-left { min-width: max-content; flex: 1 0 auto; flex-wrap: nowrap; }
     .tpg-upgrade-choice { flex: none; white-space: nowrap; }
@@ -1274,6 +1894,12 @@
     scopeFor: (chatId) => currentScope(storedConfig, chatId),
     gameSource: (message) => MARINARA_GAME_TRANSLATION.buildGameTranslationSource(message),
     translate: translateAutomaticRequest,
+    createSplitPreparation,
+    onSplitPreview,
+    onPartialRows,
+    onTranslationDisplayChange: chatId => {
+      if (chatId === activeChatId && (splitPreviews.has(chatId) || partialRows.size || partialNodes.size)) queueSplitPreview();
+    },
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive
@@ -1283,16 +1909,20 @@
   window.addEventListener("pagehide", restoreAutomaticTranslation);
   window.fetch = managedFetch;
   const observer = new MutationObserver(() => {
+    if (splitPreviews.has(activeChatId) || partialRows.size || partialNodes.size) queueSplitPreview();
     if (injectQueued) return;
     injectQueued = true;
     marinara.setTimeout(injectPanels, 0);
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded", "aria-busy", "data-message-id"] });
 
   const chatPoll = marinara.setInterval(() => {
     const nextChatId = readActiveChatId();
     if (nextChatId === activeChatId) return;
     activeChatId = nextChatId;
+    clearSplitPreview();
+    resetPartialChat(nextChatId);
+    if (splitPreviews.has(activeChatId) || partialRows.size) queueSplitPreview();
     populateAllForms();
   }, 250);
 
@@ -1302,6 +1932,11 @@
     window.removeEventListener("pagehide", restoreAutomaticTranslation);
     const restoration = automaticTranslation.cleanup();
     observer.disconnect();
+    splitPreviewDisposed = true;
+    splitPreviews.clear();
+    clearSplitPreview();
+    clearPartialNodes();
+    partialRows.clear();
     marinara.clearInterval(chatPoll);
     style.remove();
     document.querySelectorAll(`[${PANEL_ATTRIBUTE}]`).forEach((panel) => panel.remove());

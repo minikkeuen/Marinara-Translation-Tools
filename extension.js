@@ -1569,15 +1569,23 @@
     renderPartialRows();
     const visibleChatId = readActiveChatId();
     const run = visibleChatId === activeChatId ? splitPreviews.get(visibleChatId) : undefined;
-    const preview = run?.split && !run.splitPreviewHidden ? run.split.preview() : null;
-    if (!preview?.completed || run.cancelled || run.splitSuperseded || !run.lease.enabled) {
+    const preview = run?.split?.preview();
+    if (!preview?.completed || (run.splitPreviewHidden && !preview.canonical) ||
+        run.cancelled || run.splitSuperseded || !run.lease.enabled) {
       clearSplitPreview();
       return;
     }
-    const matches = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'))
-      .filter(node => run.splitMessageId
-        ? node.getAttribute("data-message-id") === run.splitMessageId
-        : node.getAttribute("aria-busy") === "true");
+    const rows = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'));
+    const busy = rows.filter(node => node.getAttribute("aria-busy") === "true");
+    const saved = run.splitMessageId ? rows.filter(node => node.getAttribute("data-message-id") === run.splitMessageId) : [];
+    // A new RP reply retains the __streaming__ row even after message_saved.
+    // Prefer its single live row during the handoff; never guess from an
+    // unrelated busy row, or from duplicated saved IDs.
+    const live = busy.length === 1 && busy[0].getAttribute("data-message-id") === "__streaming__" &&
+      (!run.splitExpected && !run.input?.regenerateMessageId && !run.input?.continueMessageId) ? busy[0] : null;
+    const matches = run.splitMessageId
+      ? saved.length > 1 ? [] : live ? [live] : saved
+      : busy;
     if (matches.length !== 1) { clearSplitPreview(); return; }
     const target = splitDisplayHost(matches[0]);
     if (!target) { clearSplitPreview(); return; }
@@ -1598,7 +1606,9 @@
   }
   function onSplitPreview(run) {
     const id = run.lease.chatId;
-    if (run.split && !run.splitPreviewHidden && !run.splitSuperseded) splitPreviews.set(id, run);
+    // A rewrite hides speculative text until the worker has reconciled
+    // against the persisted source. Retain the run for that canonical preview.
+    if (run.split && !run.splitSuperseded) splitPreviews.set(id, run);
     else if (splitPreviews.get(id) === run) splitPreviews.delete(id);
     if (activeChatId === id) queueSplitPreview();
   }
@@ -1810,7 +1820,7 @@
     injectQueued = true;
     marinara.setTimeout(injectPanels, 0);
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded", "aria-busy", "data-message-id"] });
 
   const chatPoll = marinara.setInterval(() => {
     const nextChatId = readActiveChatId();

@@ -311,6 +311,11 @@ function createMarinaraAutomaticTranslation({
       const chat = await json(chatUrl(run.lease.chatId), run.lease.headers);
       if (stopped || run.cancelled || run.splitSuperseded || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const config = parse(split ? run.lease.chat.metadata : chat.metadata);
+      if (split) {
+        const currentConfig = parse(chat.metadata);
+        const target = value => value.translationOutputTargetLang?.trim() || value.translationTargetLang?.trim() || "en";
+        if (currentConfig.translationProvider !== "ai" || target(currentConfig) !== target(config)) return null;
+      }
       const provider = config.translationProvider || "google";
       pendingEntry.provider = provider;
       pendingEntry.targetLanguage =
@@ -517,6 +522,7 @@ function createMarinaraAutomaticTranslation({
       }
       if (event.type === "message_saved" && event.data?.role === "assistant") {
         const message = event.data;
+        if (run.split || parse(message.extra).mallangPartialTranslation) notifyPartial(run.lease.chatId, [message]);
         const key = `${message.id}:${message.activeSwipeIndex ?? 0}`;
         const ownerKey = `${run.lease.chatId}:${message.id}`;
         if (!messageOwners.has(ownerKey)) messageOwners.set(ownerKey, run);
@@ -702,6 +708,11 @@ function createMarinaraAutomaticTranslation({
         await MARINARA_SPLIT_WORKER.translationModelStatePatch(message, extra, result.lastConnectionId);
       // Recheck all identities and the exact saved partial before writing.
       // The stock PATCH is index-addressed, not atomic compare-and-set.
+      const latestChat = await json(chatUrl(chatId), headers);
+      const latestMeta = parse(latestChat.metadata);
+      if (latestMeta.translationProvider !== "ai" ||
+          (latestMeta.translationOutputTargetLang?.trim() || latestMeta.translationTargetLang?.trim() || "en") !== targetLanguage ||
+          !valid()) throw new Error("번역 설정이 변경되어 저장하지 않았습니다.");
       const latestRows = await messageRows(chatId, headers);
       const latestRow = latestRows.find(row => row.id === messageId);
       if (!latestRow || (latestRow.activeSwipeIndex ?? 0) !== swipeIndex) throw new Error("스와이프가 변경되었습니다.");
@@ -818,6 +829,8 @@ function createMarinaraAutomaticTranslation({
         if (!value.chatId || value.impersonate || pathname.endsWith("/retry-agents"))
           return fallback(input, init);
         cancelRetry(value.chatId);
+        const changedId = value.regenerateMessageId || value.continueMessageId;
+        if (changedId) notifyPartial(value.chatId, [{ id: changedId }], "invalidate");
         const previousSplit = splitRuns.get(value.chatId);
         if (previousSplit) {
           previousSplit.splitSuperseded = true;
@@ -916,7 +929,11 @@ function createMarinaraAutomaticTranslation({
       if (mutation) {
         const chatId = decodeURIComponent(mutation[1]);
         cancelRetry(chatId);
-        if (pathname.includes("/messages")) notifyPartial(chatId, [], "invalidate");
+        const messageMutation = pathname.match(/^\/api\/chats\/[^/]+\/messages\/([^/]+)(?:\/|$)/);
+        if (messageMutation) {
+          const id = decodeURIComponent(messageMutation[1]);
+          notifyPartial(chatId, ["bulk-delete", "bulk-hidden", "reassign-persona"].includes(id) ? [] : [{ id }], "invalidate");
+        }
       }
       const response = await fallback(input, init);
       if (

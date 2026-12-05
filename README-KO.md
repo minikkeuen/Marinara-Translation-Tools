@@ -13,6 +13,8 @@ Marinara Engine 2.4.x·2.5.x의 기본 양방향 번역에 다음 기능만 추�
 
 기존 2.3.x 확장의 문자 체계 감지, 번역 방향 전환, 언어 설정, 추가 번역 지침, 플로팅 버튼은 포함하지 않습니다. 번역 방향과 대상 언어는 Marinara Engine 2.4.x의 기본 기능이 처리합니다.
 
+[그림 사용설명서 (1.6.0)](https://minikkeuen.github.io/Marinara-Translation-Tools/) · [HTML 원본](docs/index.html)
+
 ## 사용법
 
 1. Marinara Engine에서 외부 확장 기능의 두 안전 게이트를 활성화합니다.

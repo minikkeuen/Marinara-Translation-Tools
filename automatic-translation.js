@@ -708,7 +708,11 @@ function createMarinaraAutomaticTranslation({
       const prompt = v => typeof v === "string" ? v.trim() : "";
       const outputPrompt = prompt(meta.translationOutputPrompt === undefined ? meta.translationPrompt : meta.translationOutputPrompt);
       const inputPrompt = prompt(meta.translationInputPrompt === undefined ? meta.translationPrompt : meta.translationInputPrompt);
-      if (inputLang === outputLang && inputPrompt !== outputPrompt && prompt(value.systemPrompt) === inputPrompt) return null;
+      // If draft and response use the same request signature, the stock API
+      // cannot tell them apart (a draft may copy a saved assistant message).
+      // Do not route ambiguous calls or override an input-specific prompt.
+      if (inputLang === outputLang &&
+          (inputPrompt === outputPrompt || prompt(value.systemPrompt) !== outputPrompt)) return null;
       const rows = await messageRows(chatId, headers);
       // Match exact source (including the existing Game projection) without
       // guessing message ownership when more than one row is a candidate.

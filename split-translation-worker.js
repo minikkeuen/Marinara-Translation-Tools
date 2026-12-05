@@ -276,5 +276,81 @@ function createSplitTranslation(
   };
 }
 
-return Object.freeze({ createSplitTranslation, reconcileSplitChunks, joinContinuationSource, modelSwitchPlan, modelSwitchRules, selectTranslationConnection });
+
+// Keep the same source-bound model-state and partial-result contracts as the Shell.
+async function sourceHash(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function translationModelStatePatch(message, extra, connectionId) {
+  if (connectionId) {
+    try { return { [MODEL_STATE]: { sourceHash: await sourceHash(message.content), connectionId } }; }
+    catch { /* Insecure browser contexts may not expose SubtleCrypto. */ }
+  }
+  return extra[MODEL_STATE] !== undefined ? { [MODEL_STATE]: null } : {};
+}
+async function inheritedTranslationConnection(message, extra, plan) {
+  if (!plan) return;
+  const state = extra[MODEL_STATE];
+  if (extra.translationSource === message.content && allowedModelConnection(plan, state?.connectionId)) {
+    try { if (state.sourceHash === await sourceHash(message.content)) return state.connectionId; }
+    catch { /* Fall back to literal marker selection. */ }
+  }
+  return selectTranslationConnection(plan, message.content);
+}
+
+function readPartialTranslation(message, extra, targetLanguage) {
+  const p = extra.mallangPartialTranslation;
+  if (message.role !== "assistant" || typeof message.content !== "string" || !message.content.trim() ||
+      extra.translationHidden === true || extra.hiddenFromUser === true || extra.commandOnly === true || extra.postProcessingPending ||
+      (extra.translationSource === message.content && typeof extra.translation === "string" && extra.translation.trim()) ||
+      !p || p.source !== message.content || !Array.isArray(p.chunks) || !p.chunks.length ||
+      (targetLanguage !== undefined && typeof p.targetLanguage === "string" && p.targetLanguage !== targetLanguage)) return null;
+  const boundaries = new Set([0, ...safeParagraphEnds(p.source), p.source.length]);
+  let cursor = 0;
+  let pending = false;
+  const chunks = [];
+  for (const chunk of p.chunks) {
+    if (!chunk || typeof chunk.source !== "string" || !chunk.source.length ||
+        (chunk.translation !== undefined && (typeof chunk.translation !== "string" || (chunk.source.trim() && !chunk.translation.trim()))) ||
+        (chunk.inheritedConnectionId !== undefined && typeof chunk.inheritedConnectionId !== "string") ||
+        !p.source.startsWith(chunk.source, cursor)) return null;
+    cursor += chunk.source.length;
+    if (!boundaries.has(cursor)) return null;
+    pending ||= chunk.translation === undefined;
+    chunks.push({ source: chunk.source, ...(chunk.translation !== undefined ? { translation: chunk.translation } : {}),
+      ...(chunk.inheritedConnectionId !== undefined ? { inheritedConnectionId: chunk.inheritedConnectionId } : {}) });
+  }
+  return pending && cursor === p.source.length ? { source: p.source, chunks } : null;
+}
+
+// Explicit retry only: keep completed chunks, replay routing in canonical order,
+// and stop after the first failure. Do not silently restart the whole message.
+async function retryPartialTranslation(partial, session, signal, plan, isCurrent = () => true) {
+  const chunks = partial.chunks.map(chunk => ({ ...chunk }));
+  const result = { source: partial.source, chunks };
+  let selected = plan?.defaultConnectionId;
+  const connections = chunks.map(chunk => selected = connectionForTranslationChunk(plan, chunk, selected));
+  if (selected) result.lastConnectionId = selected;
+  for (const [index, chunk] of chunks.entries()) {
+    if (signal.aborted || !isCurrent()) return null;
+    if (chunk.translation !== undefined) continue;
+    if (!chunk.source.trim()) { chunk.translation = ""; continue; }
+    try {
+      const text = await session.translate(chunk.source, signal, connections[index]);
+      if (signal.aborted || !isCurrent()) return null;
+      if (typeof text !== "string" || !text.trim()) throw new Error("Empty translation");
+      chunk.translation = text;
+    } catch (error) {
+      if (signal.aborted || !isCurrent()) return null;
+      result.error = error instanceof Error ? error.message : String(error);
+      return result;
+    }
+  }
+  if (signal.aborted || !isCurrent()) return null;
+  result.translation = chunks.map(joinChunk).join("");
+  return result;
+}
+
+return Object.freeze({ createSplitTranslation, reconcileSplitChunks, joinContinuationSource, modelSwitchPlan, modelSwitchRules, selectTranslationConnection, translationModelStatePatch, inheritedTranslationConnection, readPartialTranslation, retryPartialTranslation });
 })();

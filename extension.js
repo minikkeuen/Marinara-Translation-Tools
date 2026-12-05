@@ -1544,6 +1544,53 @@
     return response.json();
   }
 
+  // Temporary, plain-text preview. The Engine's canonical message and React
+  // translation store are never overwritten by streamed fragments.
+  const splitPreviews = new Map();
+  let splitPreviewNode;
+  let splitPreviewQueued = false;
+  let splitPreviewDisposed = false;
+  function clearSplitPreview() {
+    splitPreviewNode?.remove();
+    splitPreviewNode = undefined;
+  }
+  function renderSplitPreview() {
+    splitPreviewQueued = false;
+    if (splitPreviewDisposed) return;
+    const run = splitPreviews.get(activeChatId);
+    const preview = run?.split && !run.splitPreviewHidden ? run.split.preview() : null;
+    if (!preview?.completed || run.cancelled || run.splitSuperseded || !run.lease.enabled) {
+      clearSplitPreview();
+      return;
+    }
+    const matches = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'))
+      .filter(node => run.splitMessageId
+        ? node.getAttribute("data-message-id") === run.splitMessageId
+        : node.getAttribute("aria-busy") === "true");
+    if (matches.length !== 1) { clearSplitPreview(); return; }
+    const target = matches[0];
+    if (!splitPreviewNode) {
+      splitPreviewNode = document.createElement("div");
+      splitPreviewNode.className = "tpg-split-preview";
+      splitPreviewNode.setAttribute("aria-label", "분할 번역 미리보기");
+      splitPreviewNode.setAttribute("data-no-message-quick-edit", "");
+    }
+    if (splitPreviewNode.parentElement !== target) target.append(splitPreviewNode);
+    const text = preview.text;
+    if (splitPreviewNode.textContent !== text) splitPreviewNode.textContent = text;
+  }
+  function queueSplitPreview() {
+    if (splitPreviewDisposed || splitPreviewQueued) return;
+    splitPreviewQueued = true;
+    marinara.setTimeout(renderSplitPreview, 0);
+  }
+  function onSplitPreview(run) {
+    const id = run.lease.chatId;
+    if (run.split && !run.splitPreviewHidden && !run.splitSuperseded) splitPreviews.set(id, run);
+    else if (splitPreviews.get(id) === run) splitPreviews.delete(id);
+    if (activeChatId === id) queueSplitPreview();
+  }
+
   const style = document.createElement("style");
   style.dataset.translationPresetsGlossary = marinara.extension.id;
   style.textContent = `
@@ -1566,6 +1613,7 @@
     .tpg-context-options[hidden] { display: none; }
     .tpg-context-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
     .tpg-context-toggles .tpg-toggle-row { font-size: .6875rem; color: var(--muted-foreground); }
+    .tpg-split-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
     .tpg-context-count { max-width: 130px; }
     .tpg-split-settings, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
     .tpg-split-settings[hidden], .tpg-split-options[hidden], .tpg-split-switch-options[hidden] { display: none; }
@@ -1618,6 +1666,7 @@
     gameSource: (message) => MARINARA_GAME_TRANSLATION.buildGameTranslationSource(message),
     translate: translateAutomaticRequest,
     createSplitPreparation,
+    onSplitPreview,
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive
@@ -1627,6 +1676,7 @@
   window.addEventListener("pagehide", restoreAutomaticTranslation);
   window.fetch = managedFetch;
   const observer = new MutationObserver(() => {
+    if (splitPreviews.has(activeChatId)) queueSplitPreview();
     if (injectQueued) return;
     injectQueued = true;
     marinara.setTimeout(injectPanels, 0);
@@ -1637,6 +1687,8 @@
     const nextChatId = readActiveChatId();
     if (nextChatId === activeChatId) return;
     activeChatId = nextChatId;
+    clearSplitPreview();
+    if (splitPreviews.has(activeChatId)) queueSplitPreview();
     populateAllForms();
   }, 250);
 
@@ -1646,6 +1698,9 @@
     window.removeEventListener("pagehide", restoreAutomaticTranslation);
     const restoration = automaticTranslation.cleanup();
     observer.disconnect();
+    splitPreviewDisposed = true;
+    splitPreviews.clear();
+    clearSplitPreview();
     marinara.clearInterval(chatPoll);
     style.remove();
     document.querySelectorAll(`[${PANEL_ATTRIBUTE}]`).forEach((panel) => panel.remove());

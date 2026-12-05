@@ -1193,11 +1193,11 @@
           </div>
         </div>
         <label class="tpg-toggle-row">
-          <strong>모델 전환</strong>
-          <input type="checkbox" name="splitModelSwitch" aria-label="모델 전환">
+          <strong>자동 모델 전환</strong>
+          <input type="checkbox" name="splitModelSwitch" aria-label="자동 모델 전환">
         </label>
         <div class="tpg-split-switch-options" data-tpg-split-switch-options hidden>
-          <p class="tpg-help" data-tpg-switch-help>AI 응답의 표식에 따라 첫 일치 모델을 선택합니다. 분할 번역이 꺼져 있어도 적용됩니다.</p>
+          <p class="tpg-help" data-tpg-switch-help>원문에 포함된 표식에 따라 번역 모델을 자동으로 선택합니다.</p>
           <div data-tpg-split-rules></div>
           <select class="tpg-standalone-select" data-tpg-split-add aria-label="전환 모델 추가"></select>
         </div>

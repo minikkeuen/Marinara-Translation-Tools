@@ -387,7 +387,7 @@ for (const after of [false, true]) {
   for (const value of [
     "VOICE-A",
     "FREE-A",
-    "# Previous Context Rules",
+    "Previous Context is reference only.",
   ])
     assert(call.body.systemPrompt.includes(value), value);
   assert(call.body.text.includes("[Reference Glossary — Reference Only]"));

@@ -52,6 +52,9 @@ for (const selector of [".tpg-split-preview", ".tpg-split-retry"]) {
   assert.equal(declarations(selector)["box-sizing"], "border-box");
 }
 assert.equal(declarations(".tpg-split-preview").display, "block");
+assert.equal(declarations('.tpg-split-preview[data-tpg-inline-preview="true"] ~ .mari-message-content').display, "none !important");
+assert.equal(declarations('.tpg-split-preview[data-tpg-inline-preview="true"]').padding, "0");
+assert.equal(declarations('.tpg-split-preview[data-tpg-preview-label="true"]::before').content, '"번역 미리보기"');
 
 class Element {
   constructor(tag, attrs = {}) {
@@ -64,6 +67,18 @@ class Element {
   }
   setAttribute(key, value) { this.attrs[key] = String(value); }
   getAttribute(key) { return this.attrs[key] ?? null; }
+  removeAttribute(key) { delete this.attrs[key]; }
+  get nextElementSibling() {
+    const siblings = this.parentElement?.children ?? [];
+    return siblings[siblings.indexOf(this) + 1] ?? null;
+  }
+  insertBefore(node, before) {
+    node.remove();
+    const index = this.children.indexOf(before);
+    assert(index >= 0);
+    this.children.splice(index, 0, node);
+    node.parentElement = this;
+  }
   append(...nodes) {
     for (const node of nodes) {
       node.remove();
@@ -100,7 +115,7 @@ const metadata = {
   autoTranslate: true, translationProvider: "ai", translationConnectionId: "base",
   mallangTranslationModelSwitchRules: [{ connectionId: "B", markers: ["old"] }],
 };
-let chatId = "chat-a", api;
+let chatId = "chat-a", api, displayOnly = false;
 const box = {
   document, URL, Request, Headers, Response,
   localStorage: { getItem() { return chatId; } },
@@ -119,6 +134,7 @@ const box = {
     extension: { id: "test" }, estimateTextTokens: text => text.length,
     storage: {}, onCleanup() {}, setTimeout() {}, log: { warn(...args) { throw Error(args.join(" ")); } },
   },
+  mockTranslationDisplayOnly(id) { return id === "chat-a" && displayOnly; },
   async mockRetry(...args) {
     retries.push(args);
     const [id, messageId, swipeIndex, text] = args;
@@ -137,7 +153,7 @@ const expose = [
   "dispose() { splitPreviewDisposed = true; splitPreviews.clear(); partialRows.clear(); clearSplitPreview(); clearPartialNodes(); },",
   "}; return;",
 ].join("\n");
-vm.runInNewContext(source.replace("automaticTranslation.retryPartial(", "mockRetry(").replace(marker, expose + "\n" + marker), box);
+vm.runInNewContext(source.replace("automaticTranslation.retryPartial(", "mockRetry(").replaceAll("automaticTranslation.translationDisplayOnly(", "mockTranslationDisplayOnly(").replace(marker, expose + "\n" + marker), box);
 api = box.api;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -253,6 +269,22 @@ assert.equal(message.querySelector(".tpg-split-preview").textContent, "<tag>lite
 assert.equal(message.querySelector(".tpg-split-preview").parentElement, message.querySelector(".text-column"));
 assert.equal(message.children.length, 2, "Do not add a flex item beside the avatar/body");
 assert.equal(message.querySelector(".mari-message-content").textContent, "Original response");
+const originalBody = message.querySelector(".mari-message-content");
+const initialPreview = message.querySelector(".tpg-split-preview");
+assert.equal(initialPreview.getAttribute("data-tpg-inline-preview"), null);
+displayOnly = true;
+api.renderSplitPreview();
+assert.equal(initialPreview.getAttribute("data-tpg-inline-preview"), "true");
+assert.equal(initialPreview.getAttribute("data-tpg-preview-label"), "true");
+assert.equal(initialPreview.nextElementSibling, originalBody);
+assert.equal(originalBody.textContent, "Original response");
+assert.equal(originalBody.getAttribute("hidden"), null);
+displayOnly = false;
+api.renderSplitPreview();
+assert.equal(initialPreview.getAttribute("data-tpg-inline-preview"), null);
+assert.equal(initialPreview.getAttribute("data-tpg-preview-label"), null);
+assert.equal(originalBody.nextElementSibling, initialPreview);
+displayOnly = true;
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 1);
 const another = assistant("another", true);
@@ -269,6 +301,7 @@ const rail = rpBubble(message, true);
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 1);
 assert.equal(message.querySelector(".tpg-split-preview").parentElement, rail.host);
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, rail.source);
 assert.equal(oldHost.querySelector(".tpg-split-preview"), null);
 assert.equal(message.querySelector(".avatar-rail").children.length, 0);
 const ambiguous = div("other-text-column");
@@ -318,6 +351,7 @@ assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 preview = { completed: 1, text: "validated translation", canonical: true };
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(message.querySelector(".tpg-split-preview").textContent, "validated translation");
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, current.source);
 run.split = undefined;
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
@@ -326,6 +360,16 @@ const row = { id: "message", role: "assistant", content: text, activeSwipeIndex:
   extra: { mallangPartialTranslation: { source: text, chunks: [{ source: "First.\n\n", translation: "첫째." }, { source: "Second." }] } } };
 api.onPartialRows("chat-a", [row], "observed"); api.renderSplitPreview();
 assert.equal(message.querySelector(".tpg-split-retry").parentElement, current.host);
+assert.equal(message.querySelector(".tpg-split-preview").textContent, "첫째.\n\nSecond.");
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, current.source);
+assert.equal(message.querySelector(".tpg-split-preview").getAttribute("data-tpg-preview-label"), "true");
+displayOnly = false;
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview"), null);
+assert.equal(message.querySelectorAll(".tpg-split-retry").length, 1);
+displayOnly = true;
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, current.source);
 current.body.remove();
 const retryRail = rpBubble(message, true);
 api.renderSplitPreview();
@@ -340,6 +384,8 @@ assert.deepEqual(retries, [["chat-a", "message", 2, text]]);
 assert.equal(document.querySelectorAll(".tpg-split-retry").length, 0);
 assert.equal(message.querySelector(".tpg-split-preview").textContent, "저장된 번역");
 assert.equal(message.querySelector(".tpg-split-preview").parentElement, retryRail.host);
+assert.equal(message.querySelector(".tpg-split-preview").nextElementSibling, retryRail.source);
+assert.equal(message.querySelector(".tpg-split-preview").getAttribute("data-tpg-preview-label"), null);
 api.onPartialRows("chat-a", [{ ...row, extra: { translation: "저장된 번역", translationSource: text } }], "observed");
 api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
@@ -349,6 +395,7 @@ api.onPartialRows("chat-a", [row], "observed"); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-retry").length, 1);
 chatId = "chat-b"; api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-retry").length, 0);
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 api.dispose();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 console.log("Split settings, marker editor, scoped metadata writes, preview, retry and chat-switch cleanup passed.");

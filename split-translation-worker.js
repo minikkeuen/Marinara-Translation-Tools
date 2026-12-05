@@ -215,7 +215,7 @@ function createSplitTranslation(
     cancelled() { return controller.signal.aborted; },
     preview() {
       const current = finalChunks ?? chunks;
-      return { source: canonicalSource ?? source, text: current.map(joinChunk).join("") + (finalChunks ? "" : source.slice(cursor)), completed: current.filter(c => c.translation !== undefined && c.source.trim()).length, attempted, running,
+      return { source: canonicalSource ?? source, text: current.map(joinChunk).join("") + (finalChunks ? "" : source.slice(cursor)), completed: current.filter(c => c.translation !== undefined).length, attempted, running,
         canonical: finalChunks !== undefined };
     },
     finish(finalSource) {

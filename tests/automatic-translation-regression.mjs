@@ -744,6 +744,85 @@ const bounded = async promise => {
   await f.automatic.cleanup();
 }
 
+// Model a slow final chunk after the upstream SSE has ended. The stock
+// visible-tab reader disconnects after 20 seconds of silence. Drive only the
+// extension's 10-second transport timer virtually, not the model or network.
+for (const cancel of [false, true]) {
+  const f = await fixture({ split: true });
+  let firstStarted, releaseLast, armed;
+  const firstCall = new Promise(resolve => { firstStarted = resolve; });
+  const lastCall = new Promise(resolve => { releaseLast = resolve; });
+  const timerArmed = new Promise(resolve => { armed = resolve; });
+  let timerId = 0;
+  const timers = new Map();
+  const nativeSet = f.box.marinara.setTimeout;
+  const nativeClear = f.box.marinara.clearTimeout;
+  f.box.marinara.setTimeout = (callback, ms) => {
+    if (ms !== 10_000) return nativeSet(callback, ms);
+    const id = "tail-" + ++timerId;
+    timers.set(id, callback);
+    armed();
+    return id;
+  };
+  f.box.marinara.clearTimeout = id => {
+    if (!timers.delete(id) && !String(id).startsWith("tail-")) nativeClear(id);
+  };
+  f.onTranslate(() => {
+    if (f.calls().length === 1) firstStarted();
+    else return lastCall;
+  });
+  const response = await f.start([
+    event("token", splitSource),
+    { event: event("progress", "still generating"), action: () => bounded(firstCall) },
+    splitSaved(splitSource), done(),
+  ]);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let stream = "";
+  try {
+    while (!stream.includes('"type":"done"')) {
+      const part = await bounded(reader.read());
+      assert.equal(part.done, false);
+      stream += decoder.decode(part.value);
+    }
+    let waiting = reader.read();
+    await bounded(timerArmed);
+    for (let tick = 0; tick < 3; tick++) {
+      assert.equal(timers.size, 1);
+      const [id, fire] = timers.entries().next().value;
+      timers.delete(id);
+      fire();
+      const part = await bounded(waiting);
+      assert.equal(part.done, false);
+      assert.equal(decoder.decode(part.value), ": keepalive\n\n");
+      assert.equal(f.current().extra.translation, undefined);
+      waiting = reader.read();
+    }
+    assert.equal(f.calls().length, 2, "Keepalive must not issue model requests");
+    if (cancel) {
+      await reader.cancel();
+      assert.equal(timers.size, 0, "Cancel must clear the tail timer");
+      releaseLast();
+      await waiting;
+      await f.automatic.cleanup();
+      assert.equal(f.current().extra.translation, undefined, "Explicit cancellation still prevents persistence");
+    } else {
+      releaseLast();
+      for (let part = await bounded(waiting); !part.done; part = await bounded(reader.read()))
+        stream += decoder.decode(part.value);
+      assert.equal(f.current().extra.translationSource, splitSource);
+      assert.equal(f.current().extra.translation, "translated response\n\ntranslated response");
+      assert(stream.includes("translated response"), "Publish the saved translation before closing");
+      assert.equal(timers.size, 0, "Successful completion must clear the tail timer");
+      assert.equal(f.metadata.autoTranslate, true);
+    }
+  } finally {
+    releaseLast();
+    await f.automatic.cleanup();
+  }
+}
+console.log("Slow final split: SSE keepalive, persistence, and explicit cancellation passed.");
+
 // Canonical edits reuse only exact successful spans. Changed source is translated once.
 {
   const f = await fixture({ split: true });

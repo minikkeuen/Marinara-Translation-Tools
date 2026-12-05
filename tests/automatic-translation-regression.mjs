@@ -54,7 +54,8 @@ async function fixture({
     translationConnectionId: "test-connection",
     translationOutputTargetLang: "Japanese",
     translationOutputPrompt: "native base {{targetLanguage}}",
-    ...(split ? { mallangTranslationSplitEnabled: true, mallangTranslationSplitStart: 15, mallangTranslationSplitTarget: 10, chatParameters: { customThinkingTags: [{ open: "[reason]", close: "[/reason]" }] }, ...splitMeta } : {}),
+    ...(split ? { mallangTranslationSplitEnabled: true, mallangTranslationSplitStart: 15, mallangTranslationSplitTarget: 10, chatParameters: { customThinkingTags: [{ open: "[reason]", close: "[/reason]" }] } } : {}),
+    ...splitMeta,
   };
   let failSuppression = false;
   let failTranslation = false;
@@ -932,3 +933,117 @@ async function failedSplitFixture(options = {}) {
   await f.automatic.cleanup();
 }
 console.log("Explicit partial retries, stale target and duplicate guards, model state inheritance, Merged RP and cancellation passed.");
+
+
+// The model switch has its own opt-in, independent of split eligibility and
+// timing. Whole-message routing must not start speculative calls.
+const independentRules = {
+  mallangTranslationModelSwitchEnabled: true,
+  mallangTranslationModelSwitchRules: [
+    { connectionId: "priority", markers: ["🌙"] },
+    { connectionId: "secondary", markers: ["☀️"] },
+  ],
+  translationInputTargetLang: "English",
+};
+const markedSource = "☀️ then 🌙 response.";
+for (const options of [
+  { after: false },
+  { after: true },
+  { mode: "conversation" },
+  { characterIds: ["a", "b"], splitMeta: { groupChatMode: "individual" } },
+  { split: true, legacy: true },
+]) {
+  const { splitMeta, ...rest } = options;
+  const f = await fixture({ ...rest, splitMeta: { ...independentRules, ...splitMeta } });
+  await (await f.start([
+    event("token", markedSource.repeat(200)),
+    { event: event("progress", "still generating"), action: () => assert.equal(f.calls().length, 0) },
+    { event: saved(markedSource), update: { content: markedSource, index: 0 } }, done(),
+  ])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.calls()[0].body.connectionId, options.legacy ? "test-connection" : "priority");
+  assert.equal(f.current().extra.translationSource, markedSource);
+  if (!options.legacy) assert.equal(f.current().extra.mallangTranslationModelState.connectionId, "priority");
+  await f.automatic.cleanup();
+}
+
+// Model switch OFF and empty rules keep the base connection, independently
+// of whether streaming split is enabled.
+for (const flags of [
+  { mallangTranslationModelSwitchEnabled: false },
+  { mallangTranslationModelSwitchRules: [] },
+  {},
+]) {
+  const f = await fixture({ split: false, splitMeta: { ...independentRules, ...flags } });
+  const text = flags.mallangTranslationModelSwitchEnabled === false || flags.mallangTranslationModelSwitchRules ? markedSource : "No marker.";
+  await (await f.start([{ event: saved(text), update: { content: text, index: 0 } }, done()])).text();
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.calls()[0].body.connectionId, "test-connection");
+  await f.automatic.cleanup();
+}
+
+// A native manual request contains no message id. Require a known assistant
+// source and distinguish input/output signatures; no speculative second model call.
+const manualBody = {
+  chatId: "chat-a", provider: "ai", connectionId: "test-connection",
+  targetLanguage: "Japanese", systemPrompt: "native base {{targetLanguage}}",
+};
+const manual = async (f, text, overrides = {}, requestObject = false) => {
+  const init = { method: "POST", headers: { "Content-Type": "application/json", "x-marinara-csrf": "1" },
+    body: JSON.stringify({ ...manualBody, text, ...overrides }) };
+  const response = await (requestObject
+    ? f.managedFetch(new Request("http://localhost/api/translate", init))
+    : f.managedFetch("/api/translate", init));
+  assert.equal(response.ok, true);
+  await response.json();
+  return f.calls().at(-1).body.connectionId;
+};
+{
+  const f = await fixture({ enabled: false, splitMeta: independentRules });
+  f.update(markedSource);
+  // Existing native metadata read means no extra chat read on subsequent requests.
+  await f.managedFetch("/api/chats/chat-a");
+  const chatReads = () => f.requests.filter(r => r.url === "/api/chats/chat-a").length;
+  const historyReads = () => f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length;
+  const before = chatReads();
+  assert.equal(await manual(f, markedSource), "priority");
+  assert.equal(await manual(f, markedSource, {}, true), "priority");
+  assert.equal(chatReads(), before);
+  const history = historyReads();
+  assert.equal(await manual(f, markedSource, { targetLanguage: "English" }), "test-connection");
+  assert.equal(await manual(f, "No marker."), "test-connection");
+  assert.equal(historyReads(), history);
+  assert.equal(await manual(f, "🌙 unsaved draft"), "test-connection");
+  assert.equal(await manual(f, markedSource, { connectionId: "explicit-other" }), "explicit-other");
+  f.update("previous original");
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ mallangTranslationModelSwitchRules: [{ connectionId: "priority", markers: ["previous"] }] }),
+  });
+  assert.equal(await manual(f, "previous original"), "test-connection", "Ambiguous assistant/user source is not routed");
+  f.update(markedSource);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ ...independentRules, mallangTranslationModelSwitchEnabled: false }),
+  });
+  const disabledReads = historyReads();
+  assert.equal(await manual(f, markedSource), "test-connection");
+  assert.equal(historyReads(), disabledReads);
+  await f.automatic.cleanup();
+}
+{
+  const f = await fixture({ enabled: false, splitMeta: independentRules });
+  f.update(markedSource);
+  const before = f.requests.filter(r => r.url === "/api/chats/chat-a").length;
+  assert.equal(await manual(f, markedSource), "priority");
+  assert.equal(f.requests.filter(r => r.url === "/api/chats/chat-a").length, before + 1);
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationInputTargetLang: "Japanese" }),
+  });
+  assert.equal(await manual(f, markedSource), "test-connection", "Identical draft/response signature is ambiguous");
+  await f.managedFetch("/api/chats/chat-a/metadata", {
+    method: "PATCH", body: JSON.stringify({ translationInputPrompt: "input only" }),
+  });
+  assert.equal(await manual(f, markedSource, { systemPrompt: "input only" }), "test-connection");
+  assert.equal(await manual(f, markedSource), "priority");
+  await f.automatic.cleanup();
+}
+console.log("Independent model switch: whole automatic, manual response, source/direction guards, cache and OFF behavior passed.");

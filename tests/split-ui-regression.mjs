@@ -246,7 +246,8 @@ function assistant(id, busy, withRail = false) {
   return el;
 }
 const message = assistant("message", true);
-const run = { lease: { chatId, enabled: true }, split: { preview: () => ({ completed: 1, text: "<tag>literal</tag>" }) } };
+let preview = { completed: 1, text: "<tag>literal</tag>", canonical: false };
+const run = { lease: { chatId, enabled: true }, split: { preview: () => preview } };
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(message.querySelector(".tpg-split-preview").textContent, "<tag>literal</tag>");
 assert.equal(message.querySelector(".tpg-split-preview").parentElement, message.querySelector(".text-column"));
@@ -284,11 +285,42 @@ assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 const current = rpBubble(message);
 api.renderSplitPreview();
 assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
+// Official RP uses __streaming__ even after the durable ID arrives.
+message.setAttribute("data-message-id", "__streaming__");
+run.splitMessageId = "message";
+api.onSplitPreview(run); api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
+const durable = assistant("message", false);
+api.renderSplitPreview();
+assert.equal(durable.querySelector(".tpg-split-preview"), null);
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
+const duplicateBusy = assistant("other-busy", true);
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview"), null);
+duplicateBusy.remove();
+durable.remove();
+run.splitExpected = { id: "message" };
+api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
+delete run.splitExpected;
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
+message.setAttribute("data-message-id", "message");
+message.setAttribute("aria-busy", "false");
+api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").parentElement, current.host);
 run.splitPreviewHidden = true;
 api.onSplitPreview(run); api.renderSplitPreview();
 assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
-
-message.setAttribute("aria-busy", "false");
+preview = { completed: 0, text: "canonical original", canonical: true };
+api.onSplitPreview(run); api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
+preview = { completed: 1, text: "validated translation", canonical: true };
+api.onSplitPreview(run); api.renderSplitPreview();
+assert.equal(message.querySelector(".tpg-split-preview").textContent, "validated translation");
+run.split = undefined;
+api.onSplitPreview(run); api.renderSplitPreview();
+assert.equal(document.querySelectorAll(".tpg-split-preview").length, 0);
 const text = "First.\n\nSecond.";
 const row = { id: "message", role: "assistant", content: text, activeSwipeIndex: 2,
   extra: { mallangPartialTranslation: { source: text, chunks: [{ source: "First.\n\n", translation: "첫째." }, { source: "Second." }] } } };

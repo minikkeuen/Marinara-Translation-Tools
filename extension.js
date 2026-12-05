@@ -482,13 +482,16 @@
       return { text: referenceText, hasContext: false };
     }
     try {
-      const response = await originalFetch.call(window, messagesUrl(input, chatId), {
-        method: "GET",
-        headers: requestHeaders(input, init),
-      });
-      if (!response.ok) throw new Error(`상태 코드 ${response.status}`);
-      const payload = await response.json();
-      const messages = Array.isArray(payload) ? payload : Array.isArray(payload?.messages) ? payload.messages : [];
+      let messages = context.historyRows;
+      if (!Array.isArray(messages)) {
+        const response = await originalFetch.call(window, messagesUrl(input, chatId), {
+          method: "GET",
+          headers: requestHeaders(input, init),
+        });
+        if (!response.ok) throw new Error(`상태 코드 ${response.status}`);
+        const payload = await response.json();
+        messages = Array.isArray(payload) ? payload : Array.isArray(payload?.messages) ? payload.messages : [];
+      }
       const eligible = messages.filter(
         (message) =>
           (message?.role === "user" || message?.role === "assistant") &&
@@ -1176,18 +1179,18 @@
       <p class="tpg-help">자동번역 ON 시 확장이 번역합니다. 켜면 후처리 완료 후 최종 응답을, 끄면 응답 저장 직후의 내용을 번역합니다.</p>
       <div class="tpg-split-settings" data-tpg-split-settings hidden>
         <div class="tpg-split-controls" data-tpg-split-controls>
-        <label class="tpg-toggle-row">
-          <strong>스트리밍 분할 번역</strong>
-          <input type="checkbox" name="splitEnabled" aria-label="스트리밍 분할 번역">
-        </label>
-        <p class="tpg-help">AI 자동 번역이 켜진 일반·Merged RP에서 원문 생성 중 문단 단위로 번역합니다. 분할 번역은 최종 원문을 확인한 뒤 저장합니다.</p>
-        <div class="tpg-split-options" data-tpg-split-options hidden>
-          <div class="tpg-split-sizes">
-            <label class="tpg-field">시작 기준 (토큰)<input type="number" name="splitStart" step="1" min="2" disabled></label>
-            <label class="tpg-field">목표 크기 (토큰)<input type="number" name="splitTarget" step="1" min="1" disabled></label>
+          <label class="tpg-toggle-row">
+            <strong>스트리밍 분할 번역</strong>
+            <input type="checkbox" name="splitEnabled" aria-label="스트리밍 분할 번역">
+          </label>
+          <p class="tpg-help">AI 자동 번역이 켜진 일반·Merged RP에서 원문 생성 중 문단 단위로 번역합니다. 분할 번역은 최종 원문을 확인한 뒤 저장합니다.</p>
+          <div class="tpg-split-options" data-tpg-split-options hidden>
+            <div class="tpg-split-sizes">
+              <label class="tpg-field">시작 기준 (토큰)<input type="number" name="splitStart" step="1" min="2" disabled></label>
+              <label class="tpg-field">목표 크기 (토큰)<input type="number" name="splitTarget" step="1" min="1" disabled></label>
+            </div>
+            <p class="tpg-help" data-tpg-split-remainder></p>
           </div>
-          <p class="tpg-help" data-tpg-split-remainder></p>
-        </div>
         </div>
         <label class="tpg-toggle-row">
           <strong>모델 전환</strong>

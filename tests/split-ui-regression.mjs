@@ -33,7 +33,7 @@ for (const selector of ["["+"$"+"{PANEL_ATTRIBUTE}]", ".tpg-form", ".tpg-split-r
   assert.equal(props["min-width"], "0", selector);
   assert.equal(props["max-width"], "100%", selector);
 }
-for (const selector of [".tpg-form", ".tpg-split-settings", ".tpg-split-options", ".tpg-split-switch-options", ".tpg-split-rule", ".tpg-field", ".tpg-preset-editor"]) {
+for (const selector of [".tpg-form", ".tpg-split-settings", ".tpg-split-controls", ".tpg-split-options", ".tpg-split-switch-options", ".tpg-split-rule", ".tpg-field", ".tpg-preset-editor"]) {
   assert.equal(declarations(selector)["grid-template-columns"], "minmax(0, 1fr)", selector);
 }
 assert.equal(declarations(".tpg-split-sizes")["grid-template-columns"], "repeat(2, minmax(0, 1fr))");
@@ -136,8 +136,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function form() {
   const form = new Element("form");
-  for (const name of ["settings", "options", "switch-options", "remainder", "rules", "add"])
+  for (const name of ["settings", "controls", "options", "switch-options", "remainder", "rules", "add"])
     form.append(new Element(name === "add" ? "select" : "div", { ["data-tpg-split-" + name]: "" }));
+  form.append(new Element("p", { "data-tpg-switch-help": "" }));
   const fields = Object.fromEntries(["splitEnabled", "splitStart", "splitTarget", "splitModelSwitch"]
     .map(name => [name, new Element("input")]));
   form.elements = { namedItem: name => fields[name] };
@@ -152,13 +153,19 @@ assert.equal(fields.splitTarget.value, "1000");
 assert.equal(settings.querySelector("[data-tpg-split-options]").hidden, true);
 assert.equal(api.collectSplitSettings(settings), null);
 assert.equal(requests.filter(r => r.url === "/api/connections").length, 0);
-fields.splitEnabled.checked = true;
+assert.equal(fields.splitModelSwitch.disabled, false);
 fields.splitModelSwitch.checked = true;
 settings._splitState.dirty = true;
 api.syncSplitSettings(settings);
 await tick();
 assert.equal(requests.filter(r => r.url === "/api/connections").length, 1);
 assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, false);
+assert.equal(settings.querySelector("[data-tpg-split-options]").hidden, true);
+assert.equal(api.collectSplitSettings(settings).patch.mallangTranslationModelSwitchEnabled, true);
+assert.equal(api.collectSplitSettings(settings).patch.mallangTranslationSplitEnabled, undefined);
+fields.splitEnabled.checked = true;
+api.syncSplitSettings(settings);
+assert.equal(settings.querySelector("[data-tpg-split-options]").hidden, false);
 assert(settings.querySelector("[data-tpg-split-remainder]").textContent.includes("500"));
 fields.splitTarget.value = "1500";
 assert.throws(() => api.collectSplitSettings(settings), /양의 정수/);
@@ -177,10 +184,30 @@ await api.saveSplitSettings(change);
 assert.equal(requests.at(-1).url, "/api/chats/chat-a/metadata");
 assert.deepEqual(requests.at(-1).body, JSON.parse(JSON.stringify(change.patch)));
 assert.equal(api.collectSplitSettings(settings), null);
+fields.splitEnabled.checked = false;
+settings._splitState.dirty = true;
+api.syncSplitSettings(settings);
+assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, false);
+assert.equal(fields.splitModelSwitch.checked, true);
+assert.deepEqual(JSON.parse(JSON.stringify(api.collectSplitSettings(settings).patch)), { mallangTranslationSplitEnabled: false });
+await api.saveSplitSettings(api.collectSplitSettings(settings));
+fields.splitModelSwitch.checked = false;
+settings._splitState.dirty = true;
+api.syncSplitSettings(settings);
+assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, true);
+assert.deepEqual(JSON.parse(JSON.stringify(api.collectSplitSettings(settings).patch)), { mallangTranslationModelSwitchEnabled: false });
+await api.saveSplitSettings(api.collectSplitSettings(settings));
 chatId = "chat-b"; api.setChat(chatId); api.loadSplitSettings(settings);
 await tick();
-assert.equal(settings.querySelector("[data-tpg-split-settings]").hidden, true);
+assert.equal(settings.querySelector("[data-tpg-split-settings]").hidden, false);
+assert.equal(settings.querySelector("[data-tpg-split-controls]").hidden, true);
+assert.equal(fields.splitModelSwitch.disabled, false);
 assert.equal(api.collectSplitSettings(settings), null);
+fields.splitModelSwitch.checked = true;
+settings._splitState.dirty = true;
+api.syncSplitSettings(settings);
+assert.equal(settings.querySelector("[data-tpg-split-switch-options]").hidden, false);
+assert.deepEqual(JSON.parse(JSON.stringify(api.collectSplitSettings(settings).patch)), { mallangTranslationModelSwitchEnabled: true });
 chatId = "chat-a"; api.setChat(chatId);
 
 function assistant(id, busy) {

@@ -212,6 +212,7 @@ function createMarinaraAutomaticTranslation({
       const routing = MARINARA_SPLIT_WORKER.modelSwitchPlan(meta, {
         provider: "ai", connectionId: meta.translationConnectionId,
       });
+      run.splitRouting = routing;
       run.split = MARINARA_SPLIT_WORKER.createSplitTranslation(cfg, createSplitPreparation(run), continuation, routing);
       run.splitFilter = MARINARA_SPLIT_THINKING.createInlineThinkingStreamFilter(tags);
       run.afterProcessing = true; // canonical source is mandatory for split-enabled RP.
@@ -299,7 +300,9 @@ function createMarinaraAutomaticTranslation({
           provider,
           targetLanguage:
             config.translationOutputTargetLang?.trim() || config.translationTargetLang?.trim() || "en",
-          connectionId: config.translationConnectionId,
+          connectionId: split && run.splitRouting
+            ? MARINARA_SPLIT_WORKER.selectTranslationConnection(run.splitRouting, source)
+            : config.translationConnectionId,
           systemPrompt:
             config.translationOutputPrompt === undefined
               ? config.translationPrompt
@@ -448,10 +451,11 @@ function createMarinaraAutomaticTranslation({
             run.splitSawTokens = true;
             run.split.append(visible);
           }
-        } else if ((event.type === "content_replace" || event.type === "text_rewrite") && run.splitSawTokens) {
+        } else if (event.type === "content_replace" || event.type === "text_rewrite") {
           // Stop speculative cuts at a rollback/rewrite. The final worker only
           // reuses exact, unambiguous spans of the persisted canonical reply.
-          run.split.seal();
+          if (run.splitSawTokens) run.split.seal();
+          run.splitFilter.reset();
         } else if (event.type === "group_turn" || event.type === "generation_discarded") {
           discardSplit(run);
         }
@@ -768,8 +772,9 @@ function createMarinaraAutomaticTranslation({
           } catch {
             /* Keep the request single-flight even on failure. */
           }
-          if (saved?.extra)
-            return new Response(JSON.stringify({ translatedText: parse(saved.extra).translation }), {
+          const savedExtra = parse(saved?.extra);
+          if (savedExtra.translationSource === value.text && typeof savedExtra.translation === "string" && savedExtra.translation.trim())
+            return new Response(JSON.stringify({ translatedText: savedExtra.translation }), {
               headers: { "Content-Type": "application/json" },
             });
           return new Response(

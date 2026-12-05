@@ -55,7 +55,7 @@ function createMarinaraAutomaticTranslation({
     routingMetadata.delete(chat.id);
     routingMetadata.set(chat.id, previous && JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
     if (routingMetadata.size > 16) routingMetadata.delete(routingMetadata.keys().next().value);
-    if ((previous?.translationDisplayOnly === true) !== (snapshot.translationDisplayOnly === true)) {
+    if (!previous || (previous.translationDisplayOnly === true) !== (snapshot.translationDisplayOnly === true)) {
       try { onTranslationDisplayChange?.(chat.id); } catch { /* UI is optional. */ }
     }
   };

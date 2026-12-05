@@ -1542,6 +1542,7 @@
   function renderSplitPreview() {
     splitPreviewQueued = false;
     if (splitPreviewDisposed) return;
+    renderPartialRows();
     const visibleChatId = readActiveChatId();
     const run = visibleChatId === activeChatId ? splitPreviews.get(visibleChatId) : undefined;
     const preview = run?.split && !run.splitPreviewHidden ? run.split.preview() : null;
@@ -1577,6 +1578,111 @@
     if (activeChatId === id) queueSplitPreview();
   }
 
+  // Only failed messages get a retry control. Observe native transcript reads;
+  // don't introduce a task list, polling, or a second persistent translation store.
+  let partialChatId;
+  const partialRows = new Map();
+  const partialNodes = new Map();
+  function clearPartialNodes() {
+    for (const entry of partialNodes.values()) entry.node.remove();
+    partialNodes.clear();
+  }
+  function resetPartialChat(chatId) {
+    if (partialChatId === chatId) return;
+    clearPartialNodes();
+    partialRows.clear();
+    partialChatId = chatId;
+  }
+  function onPartialRows(chatId, rows, kind) {
+    if (splitPreviewDisposed || readActiveChatId() !== chatId) return;
+    resetPartialChat(chatId);
+    if (kind === "invalidate") {
+      if (!rows.length) partialRows.clear();
+      else for (const row of rows) partialRows.delete(row.id);
+    } else {
+      for (const row of rows) {
+        if (typeof row?.id !== "string") continue;
+        const extra = parseMessageExtra(row.extra);
+        const partial = MARINARA_SPLIT_WORKER.readPartialTranslation(row, extra);
+        if (partial) {
+          const old = partialRows.get(row.id);
+          if (old?.row.content === row.content && old.row.activeSwipeIndex === row.activeSwipeIndex &&
+              JSON.stringify(old.partial) === JSON.stringify(partial)) continue;
+          partialRows.set(row.id, { row, partial });
+        } else if (kind === "retry" && extra.translationSource === row.content &&
+            typeof extra.translation === "string" && extra.translation.trim() && extra.translationHidden !== true) {
+          // The stock host does not expose a query-cache invalidation API to
+          // extensions. Show the saved result until its next native read.
+          partialRows.set(row.id, { row, savedText: extra.translation });
+        } else partialRows.delete(row.id);
+      }
+    }
+    queueSplitPreview();
+  }
+  function renderPartialRows() {
+    const visibleChatId = readActiveChatId();
+    if (visibleChatId !== partialChatId || visibleChatId !== activeChatId) {
+      clearPartialNodes();
+      return;
+    }
+    for (const [id, entry] of partialNodes) {
+      if (partialRows.get(id) !== entry.state || !entry.node.isConnected ||
+          entry.node.parentElement?.getAttribute("data-message-id") !== id ||
+          entry.node.parentElement?.getAttribute("aria-busy") === "true") {
+        entry.node.remove();
+        partialNodes.delete(id);
+      }
+    }
+    if (!partialRows.size) return;
+    const messages = Array.from(document.querySelectorAll('[data-message-id][data-message-role="assistant"]'));
+    for (const [id, state] of partialRows) {
+      if (partialNodes.has(id)) continue;
+      const matches = messages.filter(node => node.getAttribute("data-message-id") === id &&
+        node.getAttribute("aria-busy") !== "true");
+      if (matches.length !== 1) continue;
+      const node = document.createElement("div");
+      node.className = "tpg-split-retry";
+      node.setAttribute("data-no-message-quick-edit", "");
+      if (state.savedText) {
+        node.className = "tpg-split-preview";
+        node.setAttribute("aria-label", "저장된 분할 번역");
+        node.textContent = state.savedText;
+      } else {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "실패 구간 재시도";
+        const notice = document.createElement("span");
+        notice.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          if (state.busy || partialRows.get(id) !== state || readActiveChatId() !== visibleChatId) return;
+          state.busy = true;
+          button.disabled = true;
+          notice.textContent = "";
+          try {
+            const result = await automaticTranslation.retryPartial(visibleChatId, id, state.row.activeSwipeIndex ?? 0, state.row.content);
+            if (!result.complete) {
+              const next = partialRows.get(id);
+              if (next) next.error = result.error || "일부 구간 번역에 실패했습니다.";
+              notice.textContent = next?.error || "";
+            }
+          } catch (error) {
+            state.error = error instanceof Error ? error.message : String(error);
+            notice.textContent = state.error;
+          } finally {
+            state.busy = false;
+            button.disabled = false;
+            queueSplitPreview();
+          }
+        });
+        button.disabled = !!state.busy;
+        notice.textContent = state.error || "";
+        node.append(button, notice);
+      }
+      matches[0].append(node);
+      partialNodes.set(id, { node, state });
+    }
+  }
+
   const style = document.createElement("style");
   style.dataset.translationPresetsGlossary = marinara.extension.id;
   style.textContent = `
@@ -1599,6 +1705,10 @@
     .tpg-context-options[hidden] { display: none; }
     .tpg-context-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
     .tpg-context-toggles .tpg-toggle-row { font-size: .6875rem; color: var(--muted-foreground); }
+    .tpg-split-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: .75rem; }
+    .tpg-split-retry button { border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); color: var(--foreground); padding: 4px 8px; cursor: pointer; font: inherit; }
+    .tpg-split-retry button:disabled { opacity: .5; cursor: default; }
+    .tpg-split-retry span { color: var(--destructive); }
     .tpg-split-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--foreground); font: inherit; }
     .tpg-context-count { max-width: 130px; }
     .tpg-split-settings, .tpg-split-options, .tpg-split-switch-options { display: grid; gap: 7px; }
@@ -1653,6 +1763,7 @@
     translate: translateAutomaticRequest,
     createSplitPreparation,
     onSplitPreview,
+    onPartialRows,
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive
@@ -1662,7 +1773,7 @@
   window.addEventListener("pagehide", restoreAutomaticTranslation);
   window.fetch = managedFetch;
   const observer = new MutationObserver(() => {
-    if (splitPreviews.has(activeChatId)) queueSplitPreview();
+    if (splitPreviews.has(activeChatId) || partialRows.size || partialNodes.size) queueSplitPreview();
     if (injectQueued) return;
     injectQueued = true;
     marinara.setTimeout(injectPanels, 0);
@@ -1674,7 +1785,8 @@
     if (nextChatId === activeChatId) return;
     activeChatId = nextChatId;
     clearSplitPreview();
-    if (splitPreviews.has(activeChatId)) queueSplitPreview();
+    resetPartialChat(nextChatId);
+    if (splitPreviews.has(activeChatId) || partialRows.size) queueSplitPreview();
     populateAllForms();
   }, 250);
 
@@ -1687,6 +1799,8 @@
     splitPreviewDisposed = true;
     splitPreviews.clear();
     clearSplitPreview();
+    clearPartialNodes();
+    partialRows.clear();
     marinara.clearInterval(chatPoll);
     style.remove();
     document.querySelectorAll(`[${PANEL_ATTRIBUTE}]`).forEach((panel) => panel.remove());

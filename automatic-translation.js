@@ -194,13 +194,19 @@ function createMarinaraAutomaticTranslation({
       }
       let continuation;
       const targetId = input.continueMessageId || input.regenerateMessageId;
+      const scope = scopeFor(lease.chatId);
+      const needsContext = scope.contextEnabled && (scope.contextIncludeOriginal || scope.contextIncludeTranslation);
+      const rows = targetId || needsContext ? await messageRows(lease.chatId, lease.headers) : [];
+      run.splitHistory = rows.filter(row => (row.role === "user" || row.role === "assistant") && typeof row.content === "string");
       if (targetId) {
-        const rows = await messageRows(lease.chatId, lease.headers);
         const target = rows.find(m => m.id === targetId && m.role === "assistant");
         if (!target) return;
         const old = await readSwipe(lease.chatId, target, lease.headers);
         if (!old || typeof old.content !== "string") return;
         run.splitExpected = old;
+        const historyIndex = run.splitHistory.findIndex(row => row.id === targetId);
+        if (historyIndex < 0) return;
+        run.splitHistory = run.splitHistory.slice(0, historyIndex);
         const extra = parse(old.extra);
         if (input.continueMessageId) continuation = {
           source: old.content,
@@ -214,7 +220,10 @@ function createMarinaraAutomaticTranslation({
         provider: "ai", connectionId: meta.translationConnectionId,
       });
       run.splitRouting = routing;
-      run.split = MARINARA_SPLIT_WORKER.createSplitTranslation(cfg, createSplitPreparation(run), continuation, routing,
+      const prepare = createSplitPreparation(run);
+      let preparation;
+      run.splitPrepare = () => preparation ??= Promise.resolve().then(prepare);
+      run.split = MARINARA_SPLIT_WORKER.createSplitTranslation(cfg, run.splitPrepare, continuation, routing,
         () => onSplitPreview?.(run));
       run.splitFilter = MARINARA_SPLIT_THINKING.createInlineThinkingStreamFilter(tags);
       run.afterProcessing = true; // canonical source is mandatory for split-enabled RP.
@@ -224,10 +233,11 @@ function createMarinaraAutomaticTranslation({
     }
   };
   const discardSplit = (run) => {
+    const hadSplit = !!run.split;
     run.split?.cancel();
     run.split = undefined;
     run.splitCandidate = undefined;
-    onSplitPreview?.(run);
+    if (hadSplit) onSplitPreview?.(run);
   };
   const eligibleSplitMessage = (run, candidate) => {
     const expected = run.splitExpected;
@@ -277,7 +287,10 @@ function createMarinaraAutomaticTranslation({
     const pendingKey = `${run.lease.chatId}\n${source}`;
     const pendingEntry = {};
     const split = run.splitCandidate === key ? run.split : undefined;
-    if (split) pendingEntry.split = true;
+    if (split) {
+      if (extra.postProcessingPending || (run.input.continueMessageId && run.splitExpected?._translationSwipeId !== message._translationSwipeId)) return null;
+      pendingEntry.split = true;
+    }
     const work = async () => {
       if (stopped || run.cancelled || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const chat = await json(chatUrl(run.lease.chatId), run.lease.headers);
@@ -297,16 +310,22 @@ function createMarinaraAutomaticTranslation({
       const splitResult = split ? await split.finish(source) : null;
       if (stopped || run.cancelled || run.splitSuperseded || split?.cancelled() ||
           !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
-      const result = splitResult ? { translatedText: splitResult.translation } : await translate(
+      let result;
+      if (splitResult) result = { translatedText: splitResult.translation };
+      else if (split) {
+        const session = await run.splitPrepare();
+        if (!session) throw new Error("분할 번역 참고 정보를 준비하지 못했습니다.");
+        if (stopped || run.cancelled || run.splitSuperseded || split.cancelled() || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
+        result = { translatedText: await session.translate(source, run.abort.signal,
+          MARINARA_SPLIT_WORKER.selectTranslationConnection(run.splitRouting, source)) };
+      } else result = await translate(
         {
           chatId: run.lease.chatId,
           text: source,
           provider,
           targetLanguage:
             config.translationOutputTargetLang?.trim() || config.translationTargetLang?.trim() || "en",
-          connectionId: split && run.splitRouting
-            ? MARINARA_SPLIT_WORKER.selectTranslationConnection(run.splitRouting, source)
-            : config.translationConnectionId,
+          connectionId: config.translationConnectionId,
           systemPrompt:
             config.translationOutputPrompt === undefined
               ? config.translationPrompt
@@ -369,6 +388,9 @@ function createMarinaraAutomaticTranslation({
     for (const candidate of run.messages.values()) {
       const key = `${run.lease.chatId}:${candidate.id}:${candidate.activeSwipeIndex ?? 0}`;
       if (!attempts.has(key) || messageOwners.get(`${run.lease.chatId}:${candidate.id}`) !== run) continue;
+      // Split finalization already wrote the exact-source attempt marker. Do not
+      // mark a newly edited source as attempted, nor repeat an extra PATCH.
+      if (run.splitCandidate === key) continue;
       const current = rows.find((item) => item.id === candidate.id);
       if (!current || (current.activeSwipeIndex ?? 0) !== (candidate.activeSwipeIndex ?? 0)) continue;
       // Game's native browser fallback must not launch a second translation
@@ -449,6 +471,11 @@ function createMarinaraAutomaticTranslation({
     const onEvent = (event) => {
       if (stopped || completionSeen) return;
       if (run.split) {
+        if (event.type === "message_saved" && event.data?.role === "user" &&
+            !run.input.continueMessageId && !run.input.regenerateMessageId &&
+            typeof event.data.content === "string" && !run.splitHistory.some(row => row.id === event.data.id)) {
+          run.splitHistory.push(event.data);
+        }
         if (event.type === "token" && typeof event.data === "string" && !run.splitCandidate && !run.splitSuperseded && run.lease.enabled) {
           const visible = run.splitFilter.push(event.data).visible;
           if (visible) {

@@ -64,7 +64,7 @@ for (const requestObject of [false, true]) {
   assert(actual.systemPrompt.startsWith(core));
   assert(actual.systemPrompt.includes("USER &lt;world&gt; &amp; register"));
   assert(actual.systemPrompt.includes(scope.incomingVoicePrompt));
-  const positions = ["CORE-START", "# User-Provided Translation Context", "# Character Voice Instructions", "# Previous Context Rules"]
+  const positions = ["CORE-START", "# User-Provided Translation Context", "# Character Voice Instructions", "Previous Context is reference only."]
     .map((label) => actual.systemPrompt.indexOf(label));
   assert(positions.every((index, order) => index >= 0 && (!order || index > positions[order - 1])));
   assert(!actual.systemPrompt.includes('"SOURCE" → "원문"'));

@@ -165,7 +165,7 @@ function createMarinaraAutomaticTranslation({
     const list = Array.isArray(swipes) ? swipes : swipes.swipes || [];
     const index = message.activeSwipeIndex ?? 0;
     const swipe = list.find((item) => item.index === index);
-    return swipe ? { ...message, content: swipe.content, extra: swipe.extra, activeSwipeIndex: index } : null;
+    return swipe ? { ...message, content: swipe.content, extra: swipe.extra, activeSwipeIndex: index, _translationSwipeId: swipe.id } : null;
   };
   // A split run belongs to exactly one ordinary RP reply. Unsupported or
   // ambiguous events fall back to the existing final-source translation.
@@ -274,6 +274,7 @@ function createMarinaraAutomaticTranslation({
     const pendingKey = `${run.lease.chatId}\n${source}`;
     const pendingEntry = {};
     const split = run.splitCandidate === key ? run.split : undefined;
+    if (split) pendingEntry.split = true;
     const work = async () => {
       if (stopped || run.cancelled || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const chat = await json(chatUrl(run.lease.chatId), run.lease.headers);
@@ -328,7 +329,7 @@ function createMarinaraAutomaticTranslation({
       if (split) {
         const latest = await readSwipe(run.lease.chatId, current, run.lease.headers);
         const latestExtra = parse(latest?.extra);
-        if (!latest || latest.content !== source || latestExtra.translationHidden === true || latestExtra.hiddenFromUser === true ||
+        if (!latest || latest.content !== source || latest._translationSwipeId !== message._translationSwipeId || latestExtra.translationHidden === true || latestExtra.hiddenFromUser === true ||
             latestExtra.commandOnly === true || latestExtra.postProcessingPending || stopped || run.cancelled || run.splitSuperseded ||
             split.cancelled() || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       }
@@ -773,7 +774,7 @@ function createMarinaraAutomaticTranslation({
             /* Keep the request single-flight even on failure. */
           }
           const savedExtra = parse(saved?.extra);
-          if (savedExtra.translationSource === value.text && typeof savedExtra.translation === "string" && savedExtra.translation.trim())
+          if (saved?.extra && (!pending.split || (savedExtra.translationSource === value.text && typeof savedExtra.translation === "string" && savedExtra.translation.trim())))
             return new Response(JSON.stringify({ translatedText: savedExtra.translation }), {
               headers: { "Content-Type": "application/json" },
             });

@@ -710,11 +710,11 @@ const splitSource = splitFirst + splitTail;
 const splitSaved = (content, index = 0) => ({
   event: saved(content, index), update: { content, index },
 });
-const bounded = async promise => {
+const bounded = async (promise, message = "speculative translation never started") => {
   let timer;
   try {
     return await Promise.race([promise, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("speculative translation never started")), 2000);
+      timer = setTimeout(() => reject(new Error(message)), 2000);
     })]);
   } finally { clearTimeout(timer); }
 };
@@ -755,14 +755,23 @@ const bounded = async promise => {
 {
   const f = await fixture({ split: true });
   const streamed = "  " + splitFirst.trimEnd() + " \t\n\n" + splitTail + " ";
-  let shown, started, release;
+  let shown, replacementShown, savedShown, started, release;
   const firstShown = new Promise(resolve => { shown = resolve; });
+  const replacementPreview = new Promise(resolve => { replacementShown = resolve; });
+  const savedPreview = new Promise(resolve => { savedShown = resolve; });
+  let reconciledCount = 0;
   const finalStarted = new Promise(resolve => { started = resolve; });
   const finalCall = new Promise(resolve => { release = resolve; });
   let preview;
   f.onPreview(value => {
     preview = value;
     if (value?.completed && !value.reconciled) shown();
+    // Each upstream checkpoint blocks the next event until its preceding
+    // event has actually reached the extension. Native streams may prefetch.
+    if (value?.reconciled && !value.canonical) {
+      if (++reconciledCount === 1) replacementShown();
+      else if (reconciledCount === 2) savedShown();
+    }
   });
   f.onTranslate(() => {
     if (f.calls().length === 2) { started(); return finalCall; }
@@ -771,13 +780,15 @@ const bounded = async promise => {
     event("token", streamed),
     { event: event("progress", "streaming"), action: () => bounded(firstShown) },
     event("content_replace", splitSource),
-    { event: event("progress", "saving"), action: () => {
+    { event: event("progress", "saving"), action: async () => {
+      await bounded(replacementPreview, "replacement preview was not reconciled");
       assert.equal(preview.reconciled, true);
       assert.equal(preview.canonical, false);
       assert.equal(preview.text, "translated response\n\n" + splitTail);
     } },
     splitSaved(splitSource),
-    { event: event("progress", "postprocessing"), action: () => {
+    { event: event("progress", "postprocessing"), action: async () => {
+      await bounded(savedPreview, "saved preview was not reconciled");
       assert.equal(preview.text, "translated response\n\n" + splitTail);
       assert.equal(f.calls().length, 1);
     } },

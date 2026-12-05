@@ -1542,7 +1542,8 @@
   function renderSplitPreview() {
     splitPreviewQueued = false;
     if (splitPreviewDisposed) return;
-    const run = splitPreviews.get(activeChatId);
+    const visibleChatId = readActiveChatId();
+    const run = visibleChatId === activeChatId ? splitPreviews.get(visibleChatId) : undefined;
     const preview = run?.split && !run.splitPreviewHidden ? run.split.preview() : null;
     if (!preview?.completed || run.cancelled || run.splitSuperseded || !run.lease.enabled) {
       clearSplitPreview();

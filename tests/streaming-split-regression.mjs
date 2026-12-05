@@ -86,13 +86,13 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test("split worker begins before completion, retains whole source in preview, translates tail once", async () => {
   const calls = [];
-  let release;
+  let release, releaseTail;
   const work = createSplitTranslation(cfg, async () => ({
     keepTags: new Set(),
     translate: async source => {
       calls.push(source);
       if (calls.length === 1) return new Promise(resolve => { release = resolve; });
-      return "TAIL";
+      return new Promise(resolve => { releaseTail = resolve; });
     },
   }));
   work.append(first + tail);
@@ -103,7 +103,14 @@ test("split worker begins before completion, retains whole source in preview, tr
   release("FIRST");
   await tick();
   assert.equal(work.preview().text, "FIRST\n\n" + tail);
-  const result = await work.finish(first + tail);
+  const finishing = work.finish(first + tail);
+  await tick();
+  assert.equal(work.preview().canonical, true);
+  assert.equal(work.preview().completed, 1);
+  assert.equal(work.preview().text, "FIRST\n\n" + tail);
+  same(calls, [first, tail]);
+  releaseTail("TAIL");
+  const result = await finishing;
   assert.equal(result?.translation, "FIRST\n\nTAIL");
   assert.equal(work.preview().canonical, true);
   same(calls, [first, tail]);

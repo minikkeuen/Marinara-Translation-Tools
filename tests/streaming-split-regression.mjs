@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { webcrypto, createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -6,12 +7,12 @@ import { runInNewContext } from "node:vm";
 const scripts = ["split-translation.js", "split-translation-worker.js"]
   .map(name => readFileSync(new URL("../" + name, import.meta.url), "utf8")).join("\n");
 const { core, worker } = runInNewContext(scripts + "\n({ core: MARINARA_SPLIT_TRANSLATION, worker: MARINARA_SPLIT_WORKER })", {
-  AbortController, Set, RangeError, Error, Intl,
+  AbortController, Set, RangeError, Error, Intl, crypto: webcrypto, TextEncoder,
 });
 // Compare cross-realm arrays and objects as ordinary JSON values.
 const same = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
 const { chooseTranslationSplit, minimumSplitRemainder, splitTranslationConfig, StreamingSplitIndex } = core;
-const { createSplitTranslation, reconcileSplitChunks } = worker;
+const { createSplitTranslation, reconcileSplitChunks, readPartialTranslation, retryPartialTranslation, translationModelStatePatch, inheritedTranslationConnection } = worker;
 
 const p = (n) => "가".repeat(Math.ceil(n / .9));
 
@@ -261,4 +262,61 @@ test("failed routed chunk keeps its boundary for retry; no second automatic atte
   same(calls, ["A"]);
   same(result?.chunks.map(c => c.source), [a, b]);
   assert.equal(result?.translation, undefined);
+});
+
+test("source-bound partial is contiguous, safe, incomplete and target-language compatible", () => {
+  const source = "One.\n\nTwo.";
+  const chunks = [{ source: "One.\n\n", translation: "ONE" }, { source: "Two." }];
+  const message = { role: "assistant", content: source };
+  const extra = { mallangPartialTranslation: { source, chunks, targetLanguage: "Korean" } };
+  same(readPartialTranslation(message, extra, "Korean"), { source, chunks });
+  assert.equal(readPartialTranslation(message, extra, "Japanese"), null);
+  assert.equal(readPartialTranslation({ ...message, content: source + "!" }, extra), null);
+  assert.equal(readPartialTranslation(message, { ...extra, translationHidden: true }), null);
+  assert.equal(readPartialTranslation(message, { ...extra, translation: "FULL", translationSource: source }), null);
+  assert.equal(readPartialTranslation(message, { mallangPartialTranslation: { source, chunks: [{ source: "One.", translation: "ONE" }, { source: "\n\nTwo." }] } }), null);
+  assert.equal(readPartialTranslation(message, { mallangPartialTranslation: { source, chunks: [...chunks].reverse() } }), null);
+});
+test("retry retains exact successful chunks and routes only pending chunks", async () => {
+  const source = "[A] one.\n\n[B] two.\n\nthree.";
+  const partial = { source, chunks: [
+    { source: "[A] one.\n\n", translation: "ONE" }, { source: "[B] two.\n\n" }, { source: "three." },
+  ] };
+  const plan = { defaultConnectionId: "base", rules: [{ connectionId: "A", markers: ["[A]"] }, { connectionId: "B", markers: ["[B]"] }] };
+  const calls = [];
+  const signal = new AbortController().signal;
+  const result = await retryPartialTranslation(partial, { translate: async (text, _signal, id) => {
+    calls.push([text, id]); return text.startsWith("[B]") ? "TWO" : "THREE";
+  } }, signal, plan);
+  same(calls, [["[B] two.\n\n", "B"], ["three.", "B"]]);
+  assert.equal(result.translation, "ONE\n\nTWO\n\nTHREE");
+  assert.equal(result.lastConnectionId, "B");
+  assert.equal(partial.chunks[1].translation, undefined, "Do not mutate the persisted input snapshot");
+});
+test("retry failure retains newly successful chunks; cancellation prevents further work", async () => {
+  const partial = { source: "a\n\nb\n\nc", chunks: [{ source: "a\n\n" }, { source: "b\n\n" }, { source: "c" }] };
+  let calls = 0;
+  const controller = new AbortController();
+  const result = await retryPartialTranslation(partial, { translate: async () => {
+    if (++calls === 2) throw Error("offline"); return "A";
+  } }, controller.signal);
+  assert.equal(calls, 2);
+  assert.equal(result.translation, undefined);
+  assert.equal(result.chunks[0].translation, "A");
+  assert.equal(result.chunks[1].translation, undefined);
+  const cancelled = await retryPartialTranslation(partial, { translate: async () => {
+    controller.abort(); return "A";
+  } }, controller.signal);
+  assert.equal(cancelled, null);
+});
+test("routing state uses actual SHA-256 and rejects stale or removed connection", async () => {
+  const message = { content: "[A] first.\n\n[B] last." };
+  const plan = { defaultConnectionId: "base", rules: [{ connectionId: "A", markers: ["[A]"] }, { connectionId: "B", markers: ["[B]"] }] };
+  const state = await translationModelStatePatch(message, {}, "B");
+  assert.equal(state.mallangTranslationModelState.sourceHash, createHash("sha256").update(message.content).digest("hex"));
+  const extra = { translationSource: message.content, ...state };
+  assert.equal(await inheritedTranslationConnection(message, extra, plan), "B");
+  assert.equal(await inheritedTranslationConnection({ content: message.content + "!" }, extra, plan), "A");
+  assert.equal(await inheritedTranslationConnection(message, extra, { ...plan, rules: plan.rules.slice(0, 1) }), "A");
+  same(await translationModelStatePatch(message, extra), { mallangTranslationModelState: null });
 });

@@ -749,8 +749,9 @@ const bounded = async promise => {
 // extension's 10-second transport timer virtually, not the model or network.
 for (const cancel of [false, true]) {
   const f = await fixture({ split: true });
-  let firstStarted, releaseLast, armed;
+  let firstStarted, lastStarted, releaseLast, armed;
   const firstCall = new Promise(resolve => { firstStarted = resolve; });
+  const finalCallStarted = new Promise(resolve => { lastStarted = resolve; });
   const lastCall = new Promise(resolve => { releaseLast = resolve; });
   const timerArmed = new Promise(resolve => { armed = resolve; });
   let timerId = 0;
@@ -769,7 +770,7 @@ for (const cancel of [false, true]) {
   };
   f.onTranslate(() => {
     if (f.calls().length === 1) firstStarted();
-    else return lastCall;
+    else { lastStarted(); return lastCall; }
   });
   const response = await f.start([
     event("token", splitSource),
@@ -787,6 +788,7 @@ for (const cancel of [false, true]) {
     }
     let waiting = reader.read();
     await bounded(timerArmed);
+    await bounded(finalCallStarted);
     for (let tick = 0; tick < 3; tick++) {
       assert.equal(timers.size, 1);
       const [id, fire] = timers.entries().next().value;

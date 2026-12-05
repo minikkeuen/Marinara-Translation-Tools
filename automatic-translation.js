@@ -285,8 +285,6 @@ function createMarinaraAutomaticTranslation({
       return null;
     const state = completed || { sources: new Set() };
     if (extra.automaticTranslationSource === message.content) return null;
-    state.sources.add(source);
-    attempts.set(key, state);
     const pendingKey = `${run.lease.chatId}\n${source}`;
     const pendingEntry = {};
     const split = run.splitCandidate === key ? run.split : undefined;
@@ -294,6 +292,9 @@ function createMarinaraAutomaticTranslation({
       if (extra.postProcessingPending || (run.input.continueMessageId && run.splitExpected?._translationSwipeId !== message._translationSwipeId)) return null;
       pendingEntry.split = true;
     }
+
+    state.sources.add(source);
+    attempts.set(key, state);
     const work = async () => {
       if (stopped || run.cancelled || run.splitSuperseded || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const chat = await json(chatUrl(run.lease.chatId), run.lease.headers);

@@ -136,7 +136,7 @@ function safeParagraphEnds(source) {
 /** Return an original-source offset; never force a cut at the target or at 2,000 tokens.
  * The unprocessed buffer must reach start and retain the computed remainder.
  */
-function chooseTranslationSplit(source, start, target, keep = new Set() {
+function chooseTranslationSplit(source, start, target, keep = new Set()) {
   const remainder = minimumSplitRemainder(start, target);
   if (estimateTokens(withoutKept(source, keep)) < start) return null;
   let best = null;

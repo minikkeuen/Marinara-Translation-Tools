@@ -1192,6 +1192,117 @@
     }
   }
 
+  // Freeze references and prompt per reply; reuse them for every split.
+  function createSplitPreparation(run) {
+    const { lease, input } = run;
+    const scope = currentScope(storedConfig, lease.chatId);
+    const config = parseMessageExtra(lease.chat.metadata);
+    const preset = storedConfig?.presets.find(item => item.id === scope.incomingPresetId);
+    const nativePrompt = config.translationOutputPrompt === undefined
+      ? config.translationPrompt : config.translationOutputPrompt;
+    const voice = MARINARA_TRANSLATION_REFERENCE_RENDERERS.characterVoice(scope.incomingVoicePrompt.trim());
+    let base = preset?.replace ? preset.prompt : nativePrompt?.trim() || BASE_PROMPT;
+    if (base.endsWith(voice)) base = base.slice(0, -voice.length).trimEnd();
+    const targetLanguage = config.translationOutputTargetLang?.trim() || config.translationTargetLang?.trim() || "en";
+    const pairs = parseGlossary(scope.glossary);
+    const glossary = pairs.length ? MARINARA_TRANSLATION_REFERENCE_RENDERERS.glossary(
+      targetLanguage, [], pairs.map(pair => '"' + pair.left + '" ↔ "' + pair.right + '"')
+    ) : "";
+    const body = { chatId: lease.chatId, provider: "ai", connectionId: config.translationConnectionId,
+      targetLanguage, systemPrompt: composeIncomingPrompt(base, scope.incomingVoiceEnabled, scope.incomingVoicePrompt) };
+    return async () => {
+      const targetId = input.regenerateMessageId || input.continueMessageId;
+      const keepTags = new Set();
+      // Shell exclusion tags live outside config. Read without rewriting that key.
+      if (typeof marinara.storage.get === "function") {
+        const storage = await marinara.storage.get();
+        for (const part of String(storage?.shell?.keepTags || "").split(/[\s,;]+/)) {
+          const match = /^(?:<([a-z][\w:-]*)>|([a-z][\w:-]*))$/i.exec(part);
+          if (match) keepTags.add((match[1] || match[2]).toLowerCase());
+        }
+      }
+      let reference = "";
+      if (scope.contextEnabled && (scope.contextIncludeOriginal || scope.contextIncludeTranslation)) {
+        try {
+          const response = await originalFetch.call(window, messagesUrl("/api/translate", lease.chatId), {
+            method: "GET", headers: lease.headers, signal: run.abort.signal,
+          });
+          if (!response.ok) throw new Error("Context read failed: " + response.status);
+          const payload = await response.json();
+          const rows = Array.isArray(payload) ? payload : payload.messages || [];
+          const eligible = rows.filter(m => (m.role === "user" || m.role === "assistant") && typeof m.content === "string");
+          const targetIndex = targetId ? eligible.findIndex(m => m.id === targetId) : -1;
+          if (targetId && targetIndex < 0) return null;
+          // Reserve room for the variable source while keeping the reference stable.
+          let remaining = Math.max(0, TRANSLATION_TEXT_MAX - 20000 - glossary.length - 100);
+          const blocks = [];
+          for (const message of (targetIndex >= 0 ? eligible.slice(0, targetIndex) : eligible).slice(-scope.contextMessageCount).reverse()) {
+            const block = formatContextMessage(message, scope);
+            if (!block || block.length + 2 > remaining) continue;
+            blocks.unshift(block);
+            remaining -= block.length + 2;
+          }
+          if (blocks.length) reference = "[Previous Context — Reference Only]\n\n" + blocks.join("\n\n");
+        } catch (error) {
+          if (run.abort.signal.aborted) return null;
+          marinara.log.warn("분할 번역 Context를 불러오지 못했습니다.", error);
+        }
+      }
+      const prefix = [glossary, reference].filter(Boolean).join("\n\n");
+      const systemPrompt = buildSystemPrompt(body, !!reference, scope, !!glossary) +
+        (keepTags.size ? "\n\nPreserve all numbered placeholders such as ⟦1⟧ exactly once and in their original order. Do not translate them." : "");
+      if (systemPrompt.length > SYSTEM_PROMPT_MAX)
+        throw new TranslationLimitError("systemPrompt", systemPrompt.length, SYSTEM_PROMPT_MAX);
+      return {
+        keepTags,
+        async translate(source, signal, connectionId) {
+          signal.throwIfAborted();
+          const kept = [];
+          let text = "", plain = "", at = 0;
+          for (const [start, end] of MARINARA_SPLIT_TRANSLATION.keptRanges(source, keepTags)) {
+            kept.push(source.slice(start, end));
+            plain += source.slice(at, start);
+            text += source.slice(at, start) + "⟦" + kept.length + "⟧";
+            at = end;
+          }
+          text += source.slice(at);
+          plain += source.slice(at);
+          if (kept.length && !plain.trim()) return source;
+          const wrapped = prefix ? prefix + "\n\n[Text to Translate]\n" + text + "\n[End Text]" : text;
+          if (wrapped.length > TRANSLATION_TEXT_MAX)
+            throw new TranslationLimitError("text", wrapped.length, TRANSLATION_TEXT_MAX);
+          const response = await originalFetch.call(window, "/api/translate", {
+            method: "POST", headers: lease.headers, signal,
+            body: JSON.stringify({ ...body, text: wrapped, systemPrompt, connectionId: connectionId || body.connectionId }),
+          });
+          if (!response.ok) {
+            const failure = await response.json().catch(() => null);
+            throw new Error(failure?.error || "분할 번역 요청 실패 (" + response.status + ")");
+          }
+          signal.throwIfAborted();
+          const result = await response.json();
+          if (typeof result.translatedText !== "string" || !result.translatedText.trim())
+            throw new Error("분할 번역 결과가 비어 있습니다.");
+          const used = new Set();
+          let translated = result.translatedText.replace(/⟦(\d+)⟧/g, (match, n) => {
+            if (!kept.length) return match;
+            const index = Number(n) - 1;
+            if (!kept[index] || used.has(index)) return "";
+            used.add(index);
+            return kept[index];
+          });
+          const missing = kept.map((_, i) => i).filter(i => !used.has(i));
+          if (missing.length) {
+            const leading = missing.filter(i => source.trimStart().startsWith(kept[i]));
+            translated = [...leading.map(i => kept[i]), translated.trim(),
+              ...missing.filter(i => !leading.includes(i)).map(i => kept[i])].filter(Boolean).join("\n\n");
+          }
+          return translated;
+        },
+      };
+    };
+  }
+
   async function translateAutomaticRequest(body, headers, signal, messageId) {
     const scope = currentScope(storedConfig, body.chatId);
     if (body.provider === "ai") {
@@ -1274,6 +1385,7 @@
     scopeFor: (chatId) => currentScope(storedConfig, chatId),
     gameSource: (message) => MARINARA_GAME_TRANSLATION.buildGameTranslationSource(message),
     translate: translateAutomaticRequest,
+    createSplitPreparation,
   });
   let runtimeActive = true;
   const managedFetch = (input, init) => runtimeActive

@@ -1036,7 +1036,7 @@ const manual = async (f, text, overrides = {}, requestObject = false) => {
   assert.equal(await manual(f, markedSource), "priority");
   assert.equal(f.requests.filter(r => r.url === "/api/chats/chat-a").length, before + 1);
   await f.managedFetch("/api/chats/chat-a/metadata", {
-    method: "PATCH", body: JSON.stringify({ translationInputTargetLang: "Japanese" }),
+    method: "PATCH", body: JSON.stringify({ translationInputTargetLang: "Japanese", translationInputPrompt: manualBody.systemPrompt }),
   });
   assert.equal(await manual(f, markedSource), "test-connection", "Identical draft/response signature is ambiguous");
   await f.managedFetch("/api/chats/chat-a/metadata", {
@@ -1045,5 +1045,20 @@ const manual = async (f, text, overrides = {}, requestObject = false) => {
   assert.equal(await manual(f, markedSource, { systemPrompt: "input only" }), "test-connection");
   assert.equal(await manual(f, markedSource), "priority");
   await f.automatic.cleanup();
+}
+// Exercise the actual window.fetch -> controller -> routedFetch chain;
+// source matching and contextual assembly share a single history read.
+{
+  const f = await fixture({ enabled: false, fullRuntime: true,
+    splitMeta: { ...independentRules, translationOutputTargetLang: "Korean" } });
+  f.update(markedSource);
+  await f.managedFetch("/api/chats/chat-a");
+  const before = f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length;
+  assert.equal(await manual(f, markedSource, { targetLanguage: "Korean" }, true), "priority");
+  assert.equal(f.calls().length, 1);
+  assert.equal(f.requests.filter(r => r.url === "/api/chats/chat-a/messages").length, before + 1);
+  assert(f.calls()[0].body.text.includes("[Previous Context — Reference Only]"));
+  assert(f.calls()[0].body.text.endsWith("[Text to Translate]\n" + markedSource + "\n[End Text]"));
+  await f.runtimeCleanup();
 }
 console.log("Independent model switch: whole automatic, manual response, source/direction guards, cache and OFF behavior passed.");

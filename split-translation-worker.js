@@ -92,8 +92,11 @@ function joinChunk(chunk) {
   return leading + chunk.translation.trim() + trailing;
 }
 
-/** Reuse only exact, uniquely located, ordered source spans in the final body.
- * Ambiguous or changed spans become untranslated gaps, never a stale translation.
+/** Reuse uniquely located, ordered source spans on safe paragraph boundaries.
+ * Official 2.5.3 cleanGeneratedReply removes spaces before line breaks and
+ * trims the whole RP reply. Preserve a completed prose chunk across only
+ * those known formatting changes; never normalize protected markup/code.
+ * Ambiguous or substantively changed spans remain untranslated.
  */
 function reconcileSplitChunks(source, chunks, preserveUntranslated = false) {
   const result = [];
@@ -101,11 +104,38 @@ function reconcileSplitChunks(source, chunks, preserveUntranslated = false) {
   const boundaries = new Set([0, ...safeParagraphEnds(source), source.length]);
   for (const chunk of chunks) {
     if ((!preserveUntranslated && chunk.translation === undefined) || !chunk.source.trim()) continue;
-    const at = source.indexOf(chunk.source);
-    if (at < cursor || source.indexOf(chunk.source, at + 1) >= 0 || !boundaries.has(at) || !boundaries.has(at + chunk.source.length)) continue;
-    if (at > cursor) result.push({ source: source.slice(cursor, at) });
-    result.push({ ...chunk });
-    cursor = at + chunk.source.length;
+    const exact = chunk.source;
+    const locate = (text, atStart = false, atEnd = false) => {
+      if (!text.trim()) return null;
+      const at = source.indexOf(text);
+      const end = at + text.length;
+      return at >= cursor && source.indexOf(text, at + 1) < 0 && boundaries.has(at) &&
+        boundaries.has(end) && (!atStart || at === 0) && (!atEnd || end === source.length)
+        ? { at, end, text } : null;
+    };
+    let match = locate(exact);
+    if (!match && chunk.translation !== undefined && !/[<\x60]|~{3,}/.test(exact)) {
+      const cleaned = exact.replace(/[ \t]+(\r?\n)/g, "$1");
+      const variants = [
+        [cleaned, false, false],
+        [cleaned.trimStart(), true, false],
+        [cleaned.trimEnd(), false, true],
+        [cleaned.trim(), true, true],
+      ];
+      // A whitespace-cleaned candidate still must identify exactly one
+      // safe, ordered span. Do not search for a fuzzy or partial match.
+      const matches = new Map();
+      for (const [text, atStart, atEnd] of variants) {
+        if (text === exact) continue;
+        const candidate = locate(text, atStart, atEnd);
+        if (candidate) matches.set(candidate.at + ":" + candidate.end, candidate);
+      }
+      if (matches.size === 1) match = matches.values().next().value;
+    }
+    if (!match) continue;
+    if (match.at > cursor) result.push({ source: source.slice(cursor, match.at) });
+    result.push({ ...chunk, source: match.text });
+    cursor = match.end;
   }
   if (cursor < source.length) result.push({ source: source.slice(cursor) });
   return result;
@@ -136,6 +166,7 @@ function createSplitTranslation(
   let running = false;
   let finalChunks;
   let canonicalSource;
+  let previewSource;
   let finishTask;
   let index = new StreamingSplitIndex();
   let indexedKeep;
@@ -186,6 +217,14 @@ function createSplitTranslation(
     })().catch(() => { failed = true; }).finally(() => { task = undefined; });
   }
 
+  const reconcile = (text, preserveUntranslated = false) => {
+    const old = seeded ? chunks[0] : undefined;
+    const anchored = old?.translation !== undefined && text.startsWith(old.source) && safeParagraphEnds(text).includes(old.source.length);
+    return anchored && old
+      ? [old, ...reconcileSplitChunks(text.slice(old.source.length), chunks.slice(1), preserveUntranslated)]
+      : reconcileSplitChunks(text, seeded ? chunks.slice(1) : chunks, preserveUntranslated);
+  };
+
   return {
     append(text) {
       if (sealed || controller.signal.aborted) return;
@@ -213,14 +252,23 @@ function createSplitTranslation(
     seal() { sealed = true; },
     cancel() { sealed = true; controller.abort(); },
     cancelled() { return controller.signal.aborted; },
+    updatePreviewSource(text) {
+      // Reconcile presentation immediately on a trusted generation event,
+      // without starting a model request or changing final persistence.
+      previewSource = typeof text === "string" ? text : undefined;
+      notify();
+    },
     preview() {
-      const current = finalChunks ?? chunks;
-      return { source: canonicalSource ?? source, text: current.map(joinChunk).join("") + (finalChunks ? "" : source.slice(cursor)), completed: current.filter(c => c.translation !== undefined).length, attempted, running,
-        canonical: finalChunks !== undefined };
+      const reconciled = previewSource !== undefined;
+      const current = finalChunks ?? (reconciled ? reconcile(previewSource) : chunks);
+      return { source: canonicalSource ?? previewSource ?? source, text: current.map(joinChunk).join("") + (finalChunks || reconciled ? "" : source.slice(cursor)), completed: current.filter(c => c.translation !== undefined && c.source.trim()).length, attempted, running,
+        canonical: finalChunks !== undefined, reconciled };
     },
     finish(finalSource) {
       if (finishTask) return finishTask;
       sealed = true;
+      previewSource = finalSource;
+      notify();
       finishTask = (async () => {
         await task;
         if (controller.signal.aborted) return null;
@@ -236,13 +284,9 @@ function createSplitTranslation(
           }
         }
         if (!attempted && !seeded) return null;
-        const old = seeded ? chunks[0] : undefined;
         // The pre-generation message identifies the old prefix even if the same text
         // appears again later. Other chunks still require unambiguous matching.
-        const anchored = old?.translation !== undefined && finalSource.startsWith(old.source) && safeParagraphEnds(finalSource).includes(old.source.length);
-        const reconciled = anchored && old
-          ? [old, ...reconcileSplitChunks(finalSource.slice(old.source.length), chunks.slice(1), !!modelSwitch)]
-          : reconcileSplitChunks(finalSource, seeded ? chunks.slice(1) : chunks, !!modelSwitch);
+        const reconciled = reconcile(finalSource, !!modelSwitch);
         canonicalSource = finalSource;
         finalChunks = reconciled;
         notify();

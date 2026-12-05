@@ -116,6 +116,57 @@ test("split worker begins before completion, retains whole source in preview, tr
   same(calls, [first, tail]);
 });
 
+test("RP cleanup preserves completed preview before final reads and during the remaining translation", async () => {
+  const calls = [];
+  let releaseTail;
+  const streamedFirst = "  " + "가".repeat(1112) + " \t\n\n";
+  const canonical = first + tail;
+  const work = createSplitTranslation(cfg, async () => ({
+    keepTags: new Set(),
+    translate: async source => {
+      calls.push(source);
+      return calls.length === 1 ? "FIRST" : new Promise(resolve => { releaseTail = resolve; });
+    },
+  }));
+  work.append(streamedFirst + tail + " ");
+  await tick();
+  same(calls, [streamedFirst]);
+  assert.equal(work.preview().completed, 1);
+  work.seal();
+  work.updatePreviewSource(canonical);
+  assert.equal(work.preview().reconciled, true);
+  assert.equal(work.preview().canonical, false);
+  assert.equal(work.preview().text, "FIRST\n\n" + tail);
+  same(calls, [streamedFirst]);
+  const finishing = work.finish(canonical);
+  await tick();
+  assert.equal(work.preview().text, "FIRST\n\n" + tail);
+  assert.equal(work.preview().completed, 1);
+  same(calls, [streamedFirst, tail]);
+  releaseTail("TAIL");
+  const result = await finishing;
+  assert.equal(result.translation, "FIRST\n\nTAIL");
+  assert.equal(result.chunks.map(c => c.source).join(""), canonical);
+});
+
+test("preview revalidation never retains changed prose, ambiguous spans or changed protected text", async () => {
+  const chunk = { source: "  first \t\n\n", translation: "ONE" };
+  same(reconcileSplitChunks("first\n\nend", [chunk]), [{ source: "first\n\n", translation: "ONE" }, { source: "end" }]);
+  for (const changed of ["changed\n\nend", "first\n\nfirst\n\nend", "<tracker>first\n\nend</tracker>"]) {
+    same(reconcileSplitChunks(changed, [chunk]), [{ source: changed }]);
+  }
+  const protectedSource = "<tracker>first \n</tracker>\n\n";
+  const protectedFinal = "<tracker>first\n</tracker>\n\nend";
+  same(reconcileSplitChunks(protectedFinal, [{ source: protectedSource, translation: protectedSource }]), [{ source: protectedFinal }]);
+  const work = createSplitTranslation(cfg, async () => ({ keepTags: new Set(), translate: async () => "FIRST" }));
+  work.append(first + tail);
+  await tick();
+  work.seal();
+  work.updatePreviewSource("changed\n\n" + tail);
+  assert.equal(work.preview().completed, 0);
+  assert.equal(work.preview().text, "changed\n\n" + tail);
+});
+
 test("short reply does not call a model or change existing single-call path", async () => {
   const work = createSplitTranslation(cfg, async () => { throw new Error("must not prepare"); });
   work.append("Short.");

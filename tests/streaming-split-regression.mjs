@@ -99,11 +99,13 @@ test("split worker begins before completion, retains whole source in preview, tr
   await tick();
   same(calls, [first]);
   assert.equal(work.preview().source, first + tail);
+  assert.equal(work.preview().canonical, false);
   release("FIRST");
   await tick();
   assert.equal(work.preview().text, "FIRST\n\n" + tail);
   const result = await work.finish(first + tail);
   assert.equal(result?.translation, "FIRST\n\nTAIL");
+  assert.equal(work.preview().canonical, true);
   same(calls, [first, tail]);
 });
 

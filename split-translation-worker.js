@@ -353,5 +353,5 @@ async function retryPartialTranslation(partial, session, signal, plan, isCurrent
   return result;
 }
 
-return Object.freeze({ createSplitTranslation, reconcileSplitChunks, joinContinuationSource, modelSwitchPlan, modelSwitchRules, selectTranslationConnection, translationModelStatePatch, inheritedTranslationConnection, readPartialTranslation, retryPartialTranslation });
+return Object.freeze({ createSplitTranslation, joinChunk, reconcileSplitChunks, joinContinuationSource, modelSwitchPlan, modelSwitchRules, selectTranslationConnection, translationModelStatePatch, inheritedTranslationConnection, readPartialTranslation, retryPartialTranslation });
 })();

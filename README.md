@@ -4,6 +4,8 @@ AI translation presets, a per-chat glossary, optional user-provided setting cont
 Downloads:
 - GitHub Releases
 
+Illustrated user guide (Korean): [Open the guide](https://minikkeuen.github.io/Marinara-Translation-Tools/) · [HTML source](docs/index.html)
+
 Usage and structure: [README-KO.md](README-KO.md)
 
 Release history: [CHANGELOG.md](CHANGELOG.md)

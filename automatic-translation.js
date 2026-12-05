@@ -558,7 +558,13 @@ function createMarinaraAutomaticTranslation({
           if (run.splitSawTokens) {
             run.split.seal();
             run.splitPreviewHidden = true;
-            onSplitPreview?.(run);
+            // A replacement frame for a fresh reply is the revised visible
+            // source. A continuation replacement may contain only its suffix.
+            const revised = event.type === "content_replace" && !run.input.continueMessageId
+              ? event.data
+              : event.type === "text_rewrite" && run.splitMessageId && event.data?.messageId === run.splitMessageId
+                ? event.data.editedText : undefined;
+            run.split.updatePreviewSource(revised);
           }
           run.splitFilter.reset();
         } else if (event.type === "group_turn" || event.type === "generation_discarded") {
@@ -581,7 +587,9 @@ function createMarinaraAutomaticTranslation({
             run.splitCandidate = `${run.lease.chatId}:${key}`;
             run.splitMessageId = message.id;
             run.split.seal();
-            onSplitPreview?.(run);
+            // The saved row already identifies the correct reply. Reconcile
+            // the visible preview before waiting for post-processing / GET.
+            run.split.updatePreviewSource(message.content);
           }
         }
         run.messages.set(key, message);

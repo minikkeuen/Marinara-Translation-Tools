@@ -75,7 +75,7 @@ for (const id of presetIds) {
         assert(!actual.systemPrompt.includes('"마리나라" → "Marinara"'));
         assert.equal(actual.systemPrompt.includes("VOICE-SENTINEL"), incoming && voice);
         assert.equal(actual.systemPrompt.includes("FREE-SENTINEL &lt;era&gt;"), free);
-        assert.equal(actual.systemPrompt.includes("# Previous Context Rules"), incoming && context);
+        assert.equal(actual.systemPrompt.includes("Previous Context is reference only."), incoming && context);
         assert.equal(reads.length - beforeReads, incoming && context ? 1 : 0);
         assert.equal(actual.text.includes("[Previous Context — Reference Only]"), incoming && context);
         if (incoming && context) {
@@ -116,7 +116,7 @@ actual = await send({ provider: "ai", text: "마리나라 current source", targe
 assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source\n[End Text]"));
 assert(actual.text.includes("[Reference Glossary — Reference Only]"));
 assert(actual.systemPrompt.includes("FREE"));
-assert(!actual.systemPrompt.includes("# Previous Context Rules"));
+assert(!actual.systemPrompt.includes("Previous Context is reference only."));
 assert.equal(warnings.length, 1);
 failHistory = false;
 

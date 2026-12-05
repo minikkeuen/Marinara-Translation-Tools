@@ -472,7 +472,27 @@ function createMarinaraAutomaticTranslation({
     let finished = false;
     let completionSeen = false;
     let completionTask;
+    let tailKeepalive;
+    // Engine 2.5.3's visible-tab SSE reader disconnects after 20 s without
+    // bytes, even after its done event. Once upstream closes, a slow final
+    // split translation no longer receives the server's 15 s keepalive.
+    // Extend the transport only during that local tail; comments are ignored
+    // by the native event parser and do not create API/model requests.
+    const stopTailKeepalive = () => {
+      if (tailKeepalive !== undefined) marinara.clearTimeout(tailKeepalive);
+      tailKeepalive = undefined;
+    };
+    const startTailKeepalive = () => {
+      if (closed || stopped || run.cancelled || run.splitSuperseded) return;
+      tailKeepalive = marinara.setTimeout(() => {
+        tailKeepalive = undefined;
+        if (closed || stopped || run.cancelled || run.splitSuperseded) return;
+        if (output.desiredSize > 0) output.enqueue(encoder.encode(": keepalive\n\n"));
+        startTailKeepalive();
+      }, 10_000);
+    };
     const cancelRun = () => {
+      stopTailKeepalive();
       run.cancelled = true;
       run.abort.abort();
       discardSplit(run);
@@ -620,7 +640,15 @@ function createMarinaraAutomaticTranslation({
               ) {
                 for (const message of run.messages.values()) launch(message, true);
               }
-              await (completionTask || complete());
+              // Only split-enabled runs need this new transport behavior.
+              // Do not hold the stream open beyond the existing completion task.
+              if (run.split && !finished) startTailKeepalive();
+              try {
+                await (completionTask || complete());
+              } finally {
+                stopTailKeepalive();
+              }
+              if (closed) return;
               closed = true;
               controller.close();
               return;

@@ -181,6 +181,7 @@ function createMarinaraAutomaticTranslation({
         !Array.isArray(ids) || !ids.length || (ids.length > 1 && meta.groupChatMode === "individual") ||
         input.streaming === false || input.turnGameBots || input.impersonate ||
         meta.translationProvider !== "ai" || !meta.translationConnectionId) return;
+    splitRuns.set(lease.chatId, run);
     try {
       const chatParams = parse(meta.chatParameters);
       let tags = chatParams.customThinkingTags;
@@ -215,7 +216,7 @@ function createMarinaraAutomaticTranslation({
           addNewline: input.continueAddsNewline !== false,
         };
       }
-      if (stopped || !lease.enabled) return;
+      if (stopped || !lease.enabled || run.splitSuperseded || splitRuns.get(lease.chatId) !== run) return;
       const routing = MARINARA_SPLIT_WORKER.modelSwitchPlan(meta, {
         provider: "ai", connectionId: meta.translationConnectionId,
       });
@@ -227,14 +228,16 @@ function createMarinaraAutomaticTranslation({
         () => onSplitPreview?.(run));
       run.splitFilter = MARINARA_SPLIT_THINKING.createInlineThinkingStreamFilter(tags);
       run.afterProcessing = true; // canonical source is mandatory for split-enabled RP.
-      splitRuns.set(lease.chatId, run);
     } catch (error) {
       marinara.log.warn("분할 번역 초기화 실패: 기존 자동 번역을 사용합니다.", error);
+    } finally {
+      if (!run.split && splitRuns.get(lease.chatId) === run) splitRuns.delete(lease.chatId);
     }
   };
   const discardSplit = (run) => {
     const hadSplit = !!run.split;
     run.split?.cancel();
+    if (run.splitSuperseded) run.abort?.abort();
     run.split = undefined;
     run.splitCandidate = undefined;
     if (hadSplit) onSplitPreview?.(run);
@@ -292,9 +295,9 @@ function createMarinaraAutomaticTranslation({
       pendingEntry.split = true;
     }
     const work = async () => {
-      if (stopped || run.cancelled || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
+      if (stopped || run.cancelled || run.splitSuperseded || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const chat = await json(chatUrl(run.lease.chatId), run.lease.headers);
-      if (stopped || run.cancelled || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
+      if (stopped || run.cancelled || run.splitSuperseded || !run.lease.enabled || messageOwners.get(ownerKey) !== run) return null;
       const config = parse(split ? run.lease.chat.metadata : chat.metadata);
       const provider = config.translationProvider || "google";
       pendingEntry.provider = provider;

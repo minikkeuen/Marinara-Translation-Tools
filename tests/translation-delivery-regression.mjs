@@ -83,8 +83,8 @@ for (const id of presetIds) {
           assert(actual.text.includes("<translation>이전 번역</translation>"));
           assert(!actual.text.includes("future message"));
           assert(!actual.text.includes("system must be excluded"));
-          assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source"));
-        } else assert(actual.text.endsWith(`[Text to Translate]\n${body.text}`));
+          assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source\n[End Text]"));
+        } else assert(actual.text.endsWith(`[Text to Translate]\n${body.text}\n[End Text]`));
         assert.equal(actual.chatId, body.chatId);
         assert.equal(actual.connectionId, body.connectionId);
         assert(actual.systemPrompt.length <= 5000);
@@ -113,7 +113,7 @@ for (const provider of ["google", "deepl", "deeplx"]) {
 // A history lookup failure preserves the current translation and other extras.
 failHistory = true;
 actual = await send({ provider: "ai", text: "마리나라 current source", targetLanguage: "Korean", systemPrompt: "base" });
-assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source"));
+assert(actual.text.endsWith("[Text to Translate]\n마리나라 current source\n[End Text]"));
 assert(actual.text.includes("[Reference Glossary — Reference Only]"));
 assert(actual.systemPrompt.includes("FREE"));
 assert(!actual.systemPrompt.includes("# Previous Context Rules"));

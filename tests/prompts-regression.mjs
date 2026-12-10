@@ -77,8 +77,8 @@ const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom p
 const inputPresetNames = ["문학·RP·3인칭 지문 인풋용", "문학·RP·3인칭 지문 인풋용 대사 병기"];
 assert.equal(
   createHash("sha256").update(JSON.stringify(current.ADDITIONAL_BUILTIN_PRESETS.slice(0, 3))).digest("hex"),
-  "d510be9ddaa938c4dd15dfc9a463464358239f8b460c97a28478e2eae915e0ba",
-  "Existing additional preset text and metadata must remain unchanged",
+  "19eefd20c4bb992d4c058298062ebecbab74685ee63c7470ff3b93b4d93ff774",
+  "Additional output preset text and metadata must match the approved revision",
 );
 for (const state of states) {
   const result = current.normalizePresets(custom, state);

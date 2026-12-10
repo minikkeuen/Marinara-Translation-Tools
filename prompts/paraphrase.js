@@ -47,7 +47,8 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 - 원문의 어휘 수위와 강도(감정·친밀감·위협·성적 긴장·욕설·폭력)를 유지한다.
 - 욕설·비속어·애칭·관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.
-- 장면의 분위기와 작품의 시대·배경·장르·세계관에 어울리는 한국어 용어와 어휘를 사용한다.`,
+- 장면의 분위기와 작품의 시대·배경·장르·세계관에 어울리는 한국어 용어와 어휘를 사용한다.
+- 신체 묘사는 원문의 구체성과 감각적 디테일을 유지하면서 장르와 문학적 맥락에 어울리는 자연스러운 한국어 어휘를 사용한다.`,
   chinese: `You are an expert literary and roleplay translator.
 
 Translate the given text naturally into {{targetLanguage}} while faithfully preserving meaning, characterization, emotional nuance, dialogue voice, and the distinction between speech, narration, thoughts, and actions.
@@ -100,5 +101,6 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 - 원문의 어휘 수위와 강도(감정·친밀감·위협·성적 긴장·욕설·폭력)를 유지한다.
 - 욕설·비속어·애칭은 인물의 관계와 성격에 맞는 한국어 표현으로 옮긴다.
 - 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.
-- 장면의 분위기와 작품의 시대·배경·장르·세계관에 어울리는 한국어 용어와 어휘를 사용한다.`,
+- 장면의 분위기와 작품의 시대·배경·장르·세계관에 어울리는 한국어 용어와 어휘를 사용한다.
+- 신체 묘사는 원문의 구체성과 감각적 디테일을 유지하면서 장르와 문학적 맥락에 어울리는 자연스러운 한국어 어휘를 사용한다.`,
 });

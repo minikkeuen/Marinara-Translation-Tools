@@ -76,8 +76,8 @@ const states = [
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
 const paraphraseRule = "- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.";
 const rhythmRule = "- Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.";
-const koreanTagRule = "- 단순한 발화·응답 표지(말했다, 답했다, 대답했다, 물었다, 말하며, 말하면서 등)는 화자 식별에 꼭 필요한 경우가 아니면 생략한다. 인물 이름이 붙어 있거나 동의어로 바꿀 수 있는 경우에도 불필요한 발화 표지는 남기지 않는다.";
-const koreanActionRule = "- 발화 표지에 행동이 수반되면 행동 자체를 자연스러운 서술로 재구성한다. 말투·목소리·감정 등 의미 있는 정보는 보존하되 불필요한 발화 동사를 덧붙이지 않는다. 예: \"그가 말하며 잔을 건넸다.\" → \"그는 잔을 건넸다.\"";
+const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 말하며, 말하면서 등)는 화자 식별에 꼭 필요한 경우가 아니면 생략한다. 인물 이름이 붙어 있거나 동의어로 바꿀 수 있는 경우에도 불필요한 발화 표지는 남기지 않는다.";
+const koreanActionRule = "- 발화 표지에 행동이 수반되면 행동 자체를 자연스러운 서술로 재구성한다. 말투·목소리·감정 등 의미 있는 정보는 보존하되 불필요한 발화 동사를 덧붙이지 않는다.";
 const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
 const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
 assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);
@@ -98,9 +98,12 @@ for (const state of states) {
     assert(legacy?.builtin && v2?.builtin && v2.replace);
     assert.equal(v2.name, legacy.name + " v2");
     assert(!legacy.prompt.includes(paraphraseRule));
+    const koreanActionExamples = id === "builtin-english-paraphrase-korean-v2"
+      ? "  - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.\n  - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다."
+      : "  - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.\n  - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.";
     assert.equal(v2.prompt, legacy.prompt
       .replace("## Rules\n\n", "## Rules\n\n" + paraphraseRule + "\n" + rhythmRule + "\n")
-      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n")
+      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n")
       .replace(koreanRhythmRule + "\n", ""));
     assert(!legacy.prompt.includes(koreanTagRule));
     assert(!legacy.prompt.includes(koreanActionRule));

@@ -115,7 +115,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit redundant dialogue tags when the speaker is clear. Preserve meaningful cues about speaker identity, tone, emotion, and delivery, along with accompanying actions.
+- Omit routine dialogue tags ("she said," "he replied," "she asked," etc.) by default, including those using character names. Retain them only when essential for speaker identification or conveying distinct vocal or emotional information. Preserve accompanying actions without restating the act of speaking.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown formatting and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.
@@ -165,7 +165,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit redundant dialogue tags when the speaker is clear. Preserve meaningful cues about speaker identity, tone, emotion, and delivery, along with accompanying actions.
+- Omit routine dialogue tags ("she said," "he replied," "she asked," etc.) by default, including those using character names. Retain them only when essential for speaker identification or conveying distinct vocal or emotional information. Preserve accompanying actions without restating the act of speaking.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.

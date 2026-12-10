@@ -74,7 +74,7 @@ const states = [
   { presetV2Updated: true, keepLegacyPresets: false },
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
-const paraphraseRule = "- Omit redundant dialogue tags when the speaker is clear. Preserve meaningful cues about speaker identity, tone, emotion, and delivery, along with accompanying actions.";
+const paraphraseRule = "- Omit routine dialogue tags (\"she said,\" \"he replied,\" \"she asked,\" etc.) by default, including those using character names. Retain them only when essential for speaker identification or conveying distinct vocal or emotional information. Preserve accompanying actions without restating the act of speaking.";
 const rhythmRule = "- Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.";
 const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
 const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];

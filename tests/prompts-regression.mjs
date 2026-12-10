@@ -78,6 +78,18 @@ const paraphraseRule = "- Omit routine dialogue tags. Preserve meaningful action
 const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.";
 const koreanActionRule = "- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.";
 const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
+function orderParaphraseV2(prompt) {
+  const markdownRule = prompt.match(/^(- Preserve markdown(?: formatting)? and special characters such as \*asterisks\*\.)$/m)[0];
+  const prefix = prompt.slice(0, prompt.indexOf("## 대사\n\n"))
+    .replace(markdownRule + "\n", "")
+    .replace("- Output ONLY the translated text.", markdownRule + "\n- Output ONLY the translated text.");
+  const headings = ["## 대사", "## 서술", "## 문장·문법", "## 어휘·표현"];
+  const sections = headings.map((heading, i) => prompt.slice(
+    prompt.indexOf(heading + "\n\n"),
+    i + 1 < headings.length ? prompt.indexOf(headings[i + 1] + "\n\n") : prompt.length,
+  ).trimEnd());
+  return prefix + [sections[2], sections[3], sections[1], sections[0]].join("\n\n");
+}
 const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
 assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);
 const inputPresetNames = ["문학·RP·3인칭 지문 인풋용", "문학·RP·3인칭 지문 인풋용 대사 병기"];
@@ -100,22 +112,23 @@ for (const state of states) {
     const koreanActionExamples = id === "builtin-english-paraphrase-korean-v2"
       ? "  - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.\n  - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다."
       : "  - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.\n  - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.";
-    assert.equal(v2.prompt, legacy.prompt
-      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve what the source means and how it feels, including its literary effect, rather than its surface wording, syntax, grammatical structures, or part-of-speech choices.")
-      .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 단어·구절·문장에 일대일로 대응하지 않고, 의미를 자연스러운 한국어 어휘·서술어·문장 구조로 재구성한다.\n- 문맥상 명확한 주어·대명사·소유격과 불필요한 반복 표현은 생략한다.")
+    const expected = legacy.prompt
+      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if originally written in {{targetLanguage}}, free of translationese. Preserve what the source means and how it feels, including its literary effect, rather than its surface wording, grammatical structures, or part-of-speech choices.")
+      .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 어순·품사·문장 구조·연결 방식에 얽매이지 않고 자연스러운 한국어 문장으로 재구성한다.\n- 문맥상 명확한 주어·대명사·소유격과 불필요한 반복 표현은 생략한다.")
       .replace("- 욕설·비속어·애칭·관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.", "- 욕설·비속어·애칭은 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.")
       .replace("- 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n", "")
-      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 동사와 형용사를 사전적 의미에 따라 직역하지 않고, 대상과 상황에 어울리는 자연스러운 한국어 표현으로 옮긴다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n")
+      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 단어·구절을 일대일로 대응하지 않고, 특히 동사와 형용사의 사전적 직역을 피하여 대상과 상황에 맞는 자연스러운 한국어 어휘와 서술어를 사용한다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n")
       .replace("- Output ONLY the translated text.", "- Preserve factual details, actions, their agents, quantities, and sequence of events.\n- Output ONLY the translated text.")
-      .replace("## Rules\n\n", "## Rules\n\n" + paraphraseRule + "\n")
-      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n"));
+      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n")
+      .replace("- 대사는 원문의 말투와 뉘앙스를 살리되, 인물 관계와 맥락에 따라 적절한 존비어, 높임 수준, 호칭, 어미로 재현하여 관계성과 말투가 한국어에서 자연스럽게 느껴지도록 현지화한다.", "- 원문의 말투와 뉘앙스를 살리면서 인물 관계와 맥락에 맞는 자연스러운 한국어 존비어·높임 수준·호칭·어미를 사용한다.");
+    assert.equal(v2.prompt, orderParaphraseV2(expected));
     assert(!legacy.prompt.includes(koreanTagRule));
     assert(!legacy.prompt.includes(koreanActionRule));
     assert(v2.prompt.includes(koreanTagRule));
     assert(v2.prompt.includes(koreanActionRule));
     assert(legacy.prompt.includes(koreanRhythmRule));
     assert(v2.prompt.includes(koreanRhythmRule));
-    assert(v2.prompt.includes(paraphraseRule));
+    assert(!v2.prompt.includes(paraphraseRule));
     assert(v2.prompt.length <= 5000);
     assert.equal(result.indexOf(v2), result.indexOf(legacy) + 1);
     const config = current.normalizeStoredConfig({ ...state, chats: { "chat-test": { incomingPresetId: legacyId } } });

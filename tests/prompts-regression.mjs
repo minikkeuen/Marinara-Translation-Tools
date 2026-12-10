@@ -74,10 +74,10 @@ const states = [
   { presetV2Updated: true, keepLegacyPresets: false },
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
-const paraphraseRule = "- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.";
+const paraphraseRule = "- Omit routine dialogue tags. Preserve meaningful actions, vocal qualities, and emotions.";
 const rhythmRule = "- Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.";
-const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다. 화자 식별이 필요하면 인물의 행동이나 목소리 묘사를 활용하고, 그것만으로 식별할 수 없는 경우에만 발화 표지를 유지한다.";
-const koreanActionRule = "- 발화 표지에 수반되는 행동·표정·목소리·감정은 발화 동사 없이 자연스러운 서술로 옮긴다.";
+const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.";
+const koreanActionRule = "- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.";
 const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
 const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
 assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);

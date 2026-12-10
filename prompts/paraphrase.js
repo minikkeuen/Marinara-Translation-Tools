@@ -115,7 +115,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.
+- Omit routine dialogue tags. Preserve meaningful actions, vocal qualities, and emotions.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown formatting and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.
@@ -131,8 +131,8 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
-- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다. 화자 식별이 필요하면 인물의 행동이나 목소리 묘사를 활용하고, 그것만으로 식별할 수 없는 경우에만 발화 표지를 유지한다.
-- 발화 표지에 수반되는 행동·표정·목소리·감정은 발화 동사 없이 자연스러운 서술로 옮긴다.
+- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.
+- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.
   - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.
   - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다.
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.
@@ -169,7 +169,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.
+- Omit routine dialogue tags. Preserve meaningful actions, vocal qualities, and emotions.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.
@@ -187,8 +187,8 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
-- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다. 화자 식별이 필요하면 인물의 행동이나 목소리 묘사를 활용하고, 그것만으로 식별할 수 없는 경우에만 발화 표지를 유지한다.
-- 발화 표지에 수반되는 행동·표정·목소리·감정은 발화 동사 없이 자연스러운 서술로 옮긴다.
+- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.
+- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.
   - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.
   - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.

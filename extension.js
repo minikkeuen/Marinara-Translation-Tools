@@ -141,6 +141,20 @@
       replace: true,
       builtin: true,
     }),
+    Object.freeze({
+      id: "builtin-english-paraphrase-korean-v2",
+      name: "영어→한국어 의역·문학·RP v2",
+      prompt: MARINARA_TRANSLATION_PARAPHRASE_V2_PROMPTS.english,
+      replace: true,
+      builtin: true,
+    }),
+    Object.freeze({
+      id: "builtin-chinese-paraphrase-korean-v2",
+      name: "중국어→한국어 의역·문학·RP v2",
+      prompt: MARINARA_TRANSLATION_PARAPHRASE_V2_PROMPTS.chinese,
+      replace: true,
+      builtin: true,
+    }),
   ]);
   const BUILTIN_PRESET_ORDER = new Map([
     "builtin-inherit",
@@ -151,10 +165,12 @@
     "builtin-english-korean",
     "builtin-english-korean-v2",
     "builtin-english-paraphrase-korean",
+    "builtin-english-paraphrase-korean-v2",
     "builtin-english-source-style-korean",
     "builtin-chinese-korean",
     "builtin-chinese-korean-v2",
     "builtin-chinese-paraphrase-korean",
+    "builtin-chinese-paraphrase-korean-v2",
     "builtin-japanese-korean",
     "builtin-japanese-korean-v2",
     "builtin-bilingual-dialogue-korean",

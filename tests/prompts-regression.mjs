@@ -102,7 +102,7 @@ for (const state of states) {
       ? "  - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.\n  - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다."
       : "  - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.\n  - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.";
     assert.equal(v2.prompt, legacy.prompt
-      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: Write as a native literary author in {{targetLanguage}}, not as a translator. Preserve the source's meaning, characterization, atmosphere, and emotional effect without carrying over its linguistic structures, phrasing, or narrative conventions.")
+      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve the source's meaning and literary effect rather than its surface wording, syntax, or grammatical structures.")
       .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 어순, 문장 구조, 품사, 연결 방식에 얽매이지 않고 한국어 창작 소설의 자연스러운 문체로 재구성한다.\n- 의미 전달에 불필요한 주어, 대명사, 소유격, 발화 표지, 반복 표현은 생략한다.")
       .replace("- 원문의 조사·소유격·수식 구조를 직역하지 않고, 한국어에 맞게 생략·변환하거나 재구성한다.", "- 조사와 수식 구조는 한국어 문맥에 맞게 변환한다.")
       .replace("- 중국어의 소유·수식·명사화 구조를 일대일 대응하지 않고, 한국어에 맞게 생략·변환하거나 동사·절 등의 자연스러운 구조로 재구성한다.", "- 중국어의 명사화·수식 구조는 한국어의 자연스러운 동사·절 등으로 변환한다.")

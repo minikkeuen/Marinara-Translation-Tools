@@ -111,7 +111,7 @@ const MARINARA_TRANSLATION_PARAPHRASE_V2_PROMPTS = Object.freeze({
 
 Translate the given text naturally into {{targetLanguage}} while faithfully preserving meaning, characterization, emotional nuance, dialogue voice, and the distinction between speech, narration, thoughts, and actions.
 
-> **Core Principle**: Write as a native literary author in {{targetLanguage}}, not as a translator. Preserve the source's meaning, characterization, atmosphere, and emotional effect without carrying over its linguistic structures, phrasing, or narrative conventions.
+> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve the source's meaning and literary effect rather than its surface wording, syntax, or grammatical structures.
 
 ## Rules
 
@@ -168,7 +168,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 Translate the given text naturally into {{targetLanguage}} while faithfully preserving meaning, characterization, emotional nuance, dialogue voice, and the distinction between speech, narration, thoughts, and actions.
 
-> **Core Principle**: Write as a native literary author in {{targetLanguage}}, not as a translator. Preserve the source's meaning, characterization, atmosphere, and emotional effect without carrying over its linguistic structures, phrasing, or narrative conventions.
+> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve the source's meaning and literary effect rather than its surface wording, syntax, or grammatical structures.
 
 ## Rules
 

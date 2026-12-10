@@ -74,7 +74,9 @@ const states = [
   { presetV2Updated: true, keepLegacyPresets: false },
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
-const paraphraseRule = "- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.";
+const paraphraseRule = "- Omit redundant dialogue tags when the speaker is clear. Preserve meaningful cues about speaker identity, tone, emotion, and delivery, along with accompanying actions.";
+const rhythmRule = "- Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.";
+const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
 const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
 assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);
 const inputPresetNames = ["문학·RP·3인칭 지문 인풋용", "문학·RP·3인칭 지문 인풋용 대사 병기"];
@@ -94,7 +96,11 @@ for (const state of states) {
     assert(legacy?.builtin && v2?.builtin && v2.replace);
     assert.equal(v2.name, legacy.name + " v2");
     assert(!legacy.prompt.includes(paraphraseRule));
-    assert.equal(v2.prompt, legacy.prompt.replace("## 대사\n\n", "## 대사\n\n" + paraphraseRule + "\n"));
+    assert.equal(v2.prompt, legacy.prompt
+      .replace("## Rules\n\n", "## Rules\n\n" + paraphraseRule + "\n" + rhythmRule + "\n")
+      .replace(koreanRhythmRule + "\n", ""));
+    assert(legacy.prompt.includes(koreanRhythmRule));
+    assert(!v2.prompt.includes(koreanRhythmRule));
     assert(v2.prompt.includes(paraphraseRule));
     assert(v2.prompt.length <= 5000);
     assert.equal(result.indexOf(v2), result.indexOf(legacy) + 1);

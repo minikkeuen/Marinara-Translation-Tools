@@ -64,7 +64,7 @@ function load(text) {
 const current = load(source);
 const fingerprints = JSON.parse(fs.readFileSync(path.join(root, "tests/prompt-fingerprints.json"), "utf8"));
 for (const [name, expected] of Object.entries(fingerprints)) {
-  const actual = createHash("sha256").update(JSON.stringify(current[name])).digest("hex");
+  const actual = createHash("sha256").update(JSON.stringify(name === "ADDITIONAL_BUILTIN_PRESETS" ? current[name].slice(0, 5) : current[name])).digest("hex");
   assert.equal(actual, expected, `${name}: prompt text or preset metadata changed`);
 }
 const json = (value) => JSON.parse(JSON.stringify(value));
@@ -74,16 +74,33 @@ const states = [
   { presetV2Updated: true, keepLegacyPresets: false },
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
+const paraphraseRule = "- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.";
+const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
+assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);
 const inputPresetNames = ["문학·RP·3인칭 지문 인풋용", "문학·RP·3인칭 지문 인풋용 대사 병기"];
 assert.equal(
   createHash("sha256").update(JSON.stringify(current.ADDITIONAL_BUILTIN_PRESETS.slice(0, 3))).digest("hex"),
-  "4446c208a7db54d363ce7b3aaa89e86cbf72f434b1298e6b409eeedd327f58a3",
+  "19eefd20c4bb992d4c058298062ebecbab74685ee63c7470ff3b93b4d93ff774",
   "Additional output preset text and metadata must match the approved revision",
 );
 for (const state of states) {
   const result = current.normalizePresets(custom, state);
   assert.equal(new Set(result.map((preset) => preset.id)).size, result.length);
   assert.equal(result.at(-1).prompt, "custom prompt");
+  for (const id of paraphraseV2Ids) {
+    const legacyId = id.slice(0, -3);
+    const legacy = result.find((item) => item.id === legacyId);
+    const v2 = result.find((item) => item.id === id);
+    assert(legacy?.builtin && v2?.builtin && v2.replace);
+    assert.equal(v2.name, legacy.name + " v2");
+    assert(!legacy.prompt.includes(paraphraseRule));
+    assert.equal(v2.prompt, legacy.prompt.replace("## 대사\n\n", "## 대사\n\n" + paraphraseRule + "\n"));
+    assert(v2.prompt.includes(paraphraseRule));
+    assert(v2.prompt.length <= 5000);
+    assert.equal(result.indexOf(v2), result.indexOf(legacy) + 1);
+    const config = current.normalizeStoredConfig({ ...state, chats: { "chat-test": { incomingPresetId: legacyId } } });
+    assert.equal(config.chats["chat-test"].incomingPresetId, legacyId);
+  }
   for (const name of inputPresetNames) {
     const preset = result.find((item) => item.name === name);
     assert(preset?.builtin && preset.replace, `${name} is available regardless of catalog upgrade state`);
@@ -115,11 +132,13 @@ if (process.argv[2]) {
   assert.equal(ui(entry), ui(oldSource), "UI markup changed");
   assert.equal(entry.slice(entry.indexOf("  const style =")), oldSource.slice(oldSource.indexOf("  const style =")), "UI styles or startup changed");
   for (const state of states) {
-    assert.deepEqual(json(current.normalizePresets(custom, state)), json(previous.normalizePresets(custom, state)));
+    const withoutV2 = (presets) => presets.filter((preset) => !paraphraseV2Ids.includes(preset.id));
+    assert.deepEqual(json(withoutV2(current.normalizePresets(custom, state))), json(withoutV2(previous.normalizePresets(custom, state))));
     const config = { ...state, presets: custom, defaults: { outgoingPresetId: "custom-test" } };
-    assert.deepEqual(json(current.normalizeStoredConfig(config)), json(previous.normalizeStoredConfig(config)));
+    const withoutV2Config = (value) => ({ ...value, presets: withoutV2(value.presets) });
+    assert.deepEqual(json(withoutV2Config(current.normalizeStoredConfig(config))), json(withoutV2Config(previous.normalizeStoredConfig(config))));
     for (const keep of [false, true]) {
-      assert.deepEqual(json(current.upgradePresetConfig(config, keep)), json(previous.upgradePresetConfig(config, keep)));
+      assert.deepEqual(json(withoutV2Config(current.upgradePresetConfig(config, keep))), json(withoutV2Config(previous.upgradePresetConfig(config, keep))));
     }
   }
   for (const raw of ["", "A = B", "A = B\nC = D", "invalid", "A = B\nA = B"]) {

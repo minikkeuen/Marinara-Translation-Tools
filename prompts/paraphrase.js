@@ -22,7 +22,6 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
-- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.
 - 대사 앞뒤의 서술, 행동, 묘사 등은 별도의 지문 단락으로 구성한다.
 - 원문에서 대사와 지문이 같은 단락에 있더라도 번역문에서는 대사와 지문을 각각 독립된 단락으로 재구성한다.
@@ -74,7 +73,6 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
-- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.
 - 대사 앞뒤의 서술, 행동, 묘사 등은 별도의 지문 단락으로 구성한다.
 - 원문에서 대사와 지문이 같은 단락에 있더라도 번역문에서는 대사와 지문을 각각 독립된 단락으로 재구성한다.
@@ -105,4 +103,10 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 - 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.
 - 장면의 분위기와 작품의 시대·배경·장르·세계관에 어울리는 한국어 용어와 어휘를 사용한다.
 - 신체 묘사는 원문의 구체성과 감각적 디테일을 유지하면서 장르와 문학적 맥락에 어울리는 자연스러운 한국어 어휘를 사용한다.`,
+});
+
+// Separate opt-in variants; original presets remain unchanged.
+const MARINARA_TRANSLATION_PARAPHRASE_V2_PROMPTS = Object.freeze({
+  english: MARINARA_TRANSLATION_PARAPHRASE_PROMPTS.english.replace("## 대사\n\n", "## 대사\n\n- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.\n"),
+  chinese: MARINARA_TRANSLATION_PARAPHRASE_PROMPTS.chinese.replace("## 대사\n\n", "## 대사\n\n- 화자가 문맥상 명확한 경우 단순한 발화·응답 표지를 생략한다. 화자 식별이나 말투·감정·발화 방식에 필요한 정보는 유지하고, 수반되는 행동은 자연스럽게 보존한다.\n"),
 });

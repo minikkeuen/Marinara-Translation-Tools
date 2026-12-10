@@ -75,7 +75,6 @@ const states = [
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
 const paraphraseRule = "- Omit routine dialogue tags. Preserve meaningful actions, vocal qualities, and emotions.";
-const rhythmRule = "- Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.";
 const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.";
 const koreanActionRule = "- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.";
 const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
@@ -102,23 +101,20 @@ for (const state of states) {
       ? "  - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.\n  - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다."
       : "  - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.\n  - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.";
     assert.equal(v2.prompt, legacy.prompt
-      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve the source's meaning and literary effect rather than its surface wording, syntax, or grammatical structures.")
-      .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 어순, 문장 구조, 품사, 연결 방식에 얽매이지 않고 한국어 창작 소설의 자연스러운 문체로 재구성한다.\n- 의미 전달에 불필요한 주어, 대명사, 소유격, 발화 표지, 반복 표현은 생략한다.")
-      .replace("- 원문의 조사·소유격·수식 구조를 직역하지 않고, 한국어에 맞게 생략·변환하거나 재구성한다.", "- 조사와 수식 구조는 한국어 문맥에 맞게 변환한다.")
-      .replace("- 중국어의 소유·수식·명사화 구조를 일대일 대응하지 않고, 한국어에 맞게 생략·변환하거나 동사·절 등의 자연스러운 구조로 재구성한다.", "- 중국어의 명사화·수식 구조는 한국어의 자연스러운 동사·절 등으로 변환한다.")
+      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if it were originally written in {{targetLanguage}}, free of translationese. Preserve what the source means and how it feels, including its literary effect, rather than its surface wording, syntax, grammatical structures, or part-of-speech choices.")
+      .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 단어·구절·문장에 일대일로 대응하지 않고, 의미를 자연스러운 한국어 어휘·서술어·문장 구조로 재구성한다.\n- 문맥상 명확한 주어·대명사·소유격과 불필요한 반복 표현은 생략한다.")
       .replace("- 욕설·비속어·애칭·관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.", "- 욕설·비속어·애칭은 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.")
       .replace("- 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n", "")
-      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 비유와 관용적 표현은 표면적인 표현보다 의미와 정서적 효과를 중심으로 옮긴다.\n")
+      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 동사와 형용사를 사전적 의미에 따라 직역하지 않고, 대상과 상황에 어울리는 자연스러운 한국어 표현으로 옮긴다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n")
       .replace("- Output ONLY the translated text.", "- Preserve factual details, actions, their agents, quantities, and sequence of events.\n- Output ONLY the translated text.")
-      .replace("## Rules\n\n", "## Rules\n\n" + paraphraseRule + "\n" + rhythmRule + "\n")
-      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n")
-      .replace(koreanRhythmRule + "\n", ""));
+      .replace("## Rules\n\n", "## Rules\n\n" + paraphraseRule + "\n")
+      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n"));
     assert(!legacy.prompt.includes(koreanTagRule));
     assert(!legacy.prompt.includes(koreanActionRule));
     assert(v2.prompt.includes(koreanTagRule));
     assert(v2.prompt.includes(koreanActionRule));
     assert(legacy.prompt.includes(koreanRhythmRule));
-    assert(!v2.prompt.includes(koreanRhythmRule));
+    assert(v2.prompt.includes(koreanRhythmRule));
     assert(v2.prompt.includes(paraphraseRule));
     assert(v2.prompt.length <= 5000);
     assert.equal(result.indexOf(v2), result.indexOf(legacy) + 1);

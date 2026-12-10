@@ -115,7 +115,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit routine dialogue tags ("she said," "he replied," "she asked," etc.) by default, including those using character names. Retain them only when essential for speaker identification or conveying distinct vocal or emotional information. Preserve accompanying actions without restating the act of speaking.
+- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown formatting and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.
@@ -131,6 +131,8 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
+- 단순한 발화·응답 표지(말했다, 답했다, 대답했다, 물었다, 말하며, 말하면서 등)는 화자 식별에 꼭 필요한 경우가 아니면 생략한다. 인물 이름이 붙어 있거나 동의어로 바꿀 수 있는 경우에도 불필요한 발화 표지는 남기지 않는다.
+- 발화 표지에 행동이 수반되면 행동 자체를 자연스러운 서술로 재구성한다. 말투·목소리·감정 등 의미 있는 정보는 보존하되 불필요한 발화 동사를 덧붙이지 않는다. 예: "그가 말하며 잔을 건넸다." → "그는 잔을 건넸다."
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.
 - 대사 앞뒤의 서술, 행동, 묘사 등은 별도의 지문 단락으로 구성한다.
 - 원문에서 대사와 지문이 같은 단락에 있더라도 번역문에서는 대사와 지문을 각각 독립된 단락으로 재구성한다.
@@ -165,7 +167,7 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## Rules
 
-- Omit routine dialogue tags ("she said," "he replied," "she asked," etc.) by default, including those using character names. Retain them only when essential for speaker identification or conveying distinct vocal or emotional information. Preserve accompanying actions without restating the act of speaking.
+- Omit routine dialogue tags by default. Retain explicit attribution only when essential to identify the speaker, and preserve meaningful vocal or emotional details and accompanying actions.
 - Preserve hesitations, interruptions, self-corrections, and unspoken words through natural dialogue rhythm.
 - Preserve markdown and special characters such as *asterisks*.
 - Prioritize equivalent meaning, characterization, emotion, atmosphere, and intended effect over literal correspondence.
@@ -183,6 +185,8 @@ Translate the given text naturally into {{targetLanguage}} while faithfully pres
 
 ## 대사
 
+- 단순한 발화·응답 표지(말했다, 답했다, 대답했다, 물었다, 말하며, 말하면서 등)는 화자 식별에 꼭 필요한 경우가 아니면 생략한다. 인물 이름이 붙어 있거나 동의어로 바꿀 수 있는 경우에도 불필요한 발화 표지는 남기지 않는다.
+- 발화 표지에 행동이 수반되면 행동 자체를 자연스러운 서술로 재구성한다. 말투·목소리·감정 등 의미 있는 정보는 보존하되 불필요한 발화 동사를 덧붙이지 않는다. 예: "그가 말하며 잔을 건넸다." → "그는 잔을 건넸다."
 - 각 대사는 "대사" 전체를 하나의 독립된 대사 전용 단락으로 구성한다.
 - 대사 앞뒤의 서술, 행동, 묘사 등은 별도의 지문 단락으로 구성한다.
 - 원문에서 대사와 지문이 같은 단락에 있더라도 번역문에서는 대사와 지문을 각각 독립된 단락으로 재구성한다.

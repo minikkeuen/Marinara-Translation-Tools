@@ -64,7 +64,7 @@ function load(text) {
 const current = load(source);
 const fingerprints = JSON.parse(fs.readFileSync(path.join(root, "tests/prompt-fingerprints.json"), "utf8"));
 for (const [name, expected] of Object.entries(fingerprints)) {
-  const actual = createHash("sha256").update(JSON.stringify(current[name])).digest("hex");
+  const actual = createHash("sha256").update(JSON.stringify(name === "ADDITIONAL_BUILTIN_PRESETS" ? current[name].slice(0, 5) : current[name])).digest("hex");
   assert.equal(actual, expected, `${name}: prompt text or preset metadata changed`);
 }
 const json = (value) => JSON.parse(JSON.stringify(value));
@@ -74,6 +74,24 @@ const states = [
   { presetV2Updated: true, keepLegacyPresets: false },
 ];
 const custom = [{ id: "custom-test", name: "사용자 정의", prompt: "custom prompt" }];
+const paraphraseRule = "- Omit routine dialogue tags. Preserve meaningful actions, vocal qualities, and emotions.";
+const koreanTagRule = "- 단순 발화 표지(말했다, 답했다, 대답했다, 물었다, 동의했다, 말하며, 말하면서 등)는 번역하지 않고 생략한다.";
+const koreanActionRule = "- 동반 행동·표정·목소리·감정은 불필요한 발화 동사 없이 자연스러운 서술로 옮긴다.";
+const koreanRhythmRule = "- 머뭇거림, 말 끊김, 정정, 삼킨 말 등은 한국어 대사의 자연스러운 호흡으로 살린다.";
+function orderParaphraseV2(prompt) {
+  const markdownRule = prompt.match(/^(- Preserve markdown(?: formatting)? and special characters such as \*asterisks\*\.)$/m)[0];
+  const prefix = prompt.slice(0, prompt.indexOf("## 대사\n\n"))
+    .replace(markdownRule + "\n", "")
+    .replace("- Output ONLY the translated text.", markdownRule + "\n- Output ONLY the translated text.");
+  const headings = ["## 대사", "## 서술", "## 문장·문법", "## 어휘·표현"];
+  const sections = headings.map((heading, i) => prompt.slice(
+    prompt.indexOf(heading + "\n\n"),
+    i + 1 < headings.length ? prompt.indexOf(headings[i + 1] + "\n\n") : prompt.length,
+  ).trimEnd());
+  return prefix + [sections[2], sections[3], sections[1], sections[0]].join("\n\n");
+}
+const paraphraseV2Ids = ["builtin-english-paraphrase-korean-v2", "builtin-chinese-paraphrase-korean-v2"];
+assert.equal(current.ADDITIONAL_BUILTIN_PRESETS.length, 7);
 const inputPresetNames = ["문학·RP·3인칭 지문 인풋용", "문학·RP·3인칭 지문 인풋용 대사 병기"];
 assert.equal(
   createHash("sha256").update(JSON.stringify(current.ADDITIONAL_BUILTIN_PRESETS.slice(0, 3))).digest("hex"),
@@ -84,6 +102,38 @@ for (const state of states) {
   const result = current.normalizePresets(custom, state);
   assert.equal(new Set(result.map((preset) => preset.id)).size, result.length);
   assert.equal(result.at(-1).prompt, "custom prompt");
+  for (const id of paraphraseV2Ids) {
+    const legacyId = id.slice(0, -3);
+    const legacy = result.find((item) => item.id === legacyId);
+    const v2 = result.find((item) => item.id === id);
+    assert(legacy?.builtin && v2?.builtin && v2.replace);
+    assert.equal(v2.name, legacy.name + " v2");
+    assert(!legacy.prompt.includes(paraphraseRule));
+    const koreanActionExamples = id === "builtin-english-paraphrase-korean-v2"
+      ? "  - 예) He said, handing her the glass. → 그는 그녀에게 잔을 건넸다.\n  - 예) He replied, his voice dropping. → 그의 목소리가 가라앉았다."
+      : "  - 예) 他说着，把酒杯递给她。 → 그는 그녀에게 잔을 건넸다.\n  - 예) 他回答道，声音低了下来。 → 그의 목소리가 가라앉았다.";
+    const expected = legacy.prompt
+      .replace(/^> \*\*Core Principle\*\*:.*$/m, "> **Core Principle**: The translation should read as if originally written in {{targetLanguage}}, free of translationese. Preserve what the source means and how it feels, including its literary effect, rather than its surface wording, grammatical structures, or part-of-speech choices.")
+      .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 어순·품사·문장 구조·연결 방식에 얽매이지 않고 자연스러운 한국어 문장으로 재구성한다.\n- 문맥상 명확한 주어·대명사·소유격과 불필요한 반복 표현은 생략한다.")
+      .replace("- 욕설·비속어·애칭·관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.", "- 욕설·비속어·애칭은 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.")
+      .replace("- 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n", "")
+      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 단어·구절을 일대일로 대응하지 않고, 특히 동사와 형용사의 사전적 직역을 피하여 대상과 상황에 맞는 자연스러운 한국어 어휘와 서술어를 사용한다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n")
+      .replace("- Output ONLY the translated text.", "- Preserve factual details, actions, their agents, quantities, and sequence of events.\n- Output ONLY the translated text.")
+      .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n")
+      .replace("- 대사는 원문의 말투와 뉘앙스를 살리되, 인물 관계와 맥락에 따라 적절한 존비어, 높임 수준, 호칭, 어미로 재현하여 관계성과 말투가 한국어에서 자연스럽게 느껴지도록 현지화한다.", "- 원문의 말투와 뉘앙스를 살리면서 인물 관계와 맥락에 맞는 자연스러운 한국어 존비어·높임 수준·호칭·어미를 사용한다.");
+    assert.equal(v2.prompt, orderParaphraseV2(expected));
+    assert(!legacy.prompt.includes(koreanTagRule));
+    assert(!legacy.prompt.includes(koreanActionRule));
+    assert(v2.prompt.includes(koreanTagRule));
+    assert(v2.prompt.includes(koreanActionRule));
+    assert(legacy.prompt.includes(koreanRhythmRule));
+    assert(v2.prompt.includes(koreanRhythmRule));
+    assert(!v2.prompt.includes(paraphraseRule));
+    assert(v2.prompt.length <= 5000);
+    assert.equal(result.indexOf(v2), result.indexOf(legacy) + 1);
+    const config = current.normalizeStoredConfig({ ...state, chats: { "chat-test": { incomingPresetId: legacyId } } });
+    assert.equal(config.chats["chat-test"].incomingPresetId, legacyId);
+  }
   for (const name of inputPresetNames) {
     const preset = result.find((item) => item.name === name);
     assert(preset?.builtin && preset.replace, `${name} is available regardless of catalog upgrade state`);
@@ -115,11 +165,13 @@ if (process.argv[2]) {
   assert.equal(ui(entry), ui(oldSource), "UI markup changed");
   assert.equal(entry.slice(entry.indexOf("  const style =")), oldSource.slice(oldSource.indexOf("  const style =")), "UI styles or startup changed");
   for (const state of states) {
-    assert.deepEqual(json(current.normalizePresets(custom, state)), json(previous.normalizePresets(custom, state)));
+    const withoutV2 = (presets) => presets.filter((preset) => !paraphraseV2Ids.includes(preset.id));
+    assert.deepEqual(json(withoutV2(current.normalizePresets(custom, state))), json(withoutV2(previous.normalizePresets(custom, state))));
     const config = { ...state, presets: custom, defaults: { outgoingPresetId: "custom-test" } };
-    assert.deepEqual(json(current.normalizeStoredConfig(config)), json(previous.normalizeStoredConfig(config)));
+    const withoutV2Config = (value) => ({ ...value, presets: withoutV2(value.presets) });
+    assert.deepEqual(json(withoutV2Config(current.normalizeStoredConfig(config))), json(withoutV2Config(previous.normalizeStoredConfig(config))));
     for (const keep of [false, true]) {
-      assert.deepEqual(json(current.upgradePresetConfig(config, keep)), json(previous.upgradePresetConfig(config, keep)));
+      assert.deepEqual(json(withoutV2Config(current.upgradePresetConfig(config, keep))), json(withoutV2Config(previous.upgradePresetConfig(config, keep))));
     }
   }
   for (const raw of ["", "A = B", "A = B\nC = D", "invalid", "A = B\nA = B"]) {

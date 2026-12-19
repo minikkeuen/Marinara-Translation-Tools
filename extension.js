@@ -200,6 +200,7 @@
   const forms = new Set();
   let storedConfig = null;
   let sharedGlossaries = null;
+  let autoImportSharedGlossaries = false;
   let configWriteQueue = Promise.resolve();
   let presetDeletionPending = false;
   let activeChatId = readActiveChatId();
@@ -1222,6 +1223,27 @@
   function setupSharedGlossaryImport(form) {
     const button = form.querySelector("[data-tpg-import-shared]");
     const dialog = form.querySelector("[data-tpg-shared-dialog]");
+    const auto = form.querySelector("[data-tpg-auto-shared]");
+    if (auto) {
+      auto.checked = autoImportSharedGlossaries;
+      auto.addEventListener("change", async () => {
+        const enabled = auto.checked;
+        auto.disabled = true;
+        const operation = configWriteQueue.catch(() => undefined).then(async () => {
+          const storage = await marinara.storage.get();
+          await marinara.storage.patch({ shell: { ...storage?.shell, autoImportSharedGlossaries: enabled } });
+          autoImportSharedGlossaries = enabled;
+          for (const target of forms) {
+            const control = target.querySelector("[data-tpg-auto-shared]");
+            if (control) control.checked = enabled;
+          }
+        });
+        configWriteQueue = operation.then(() => undefined, () => undefined);
+        try { await operation; }
+        catch (error) { auto.checked = autoImportSharedGlossaries; setStatus(form, error.message, "error"); }
+        finally { auto.disabled = false; }
+      });
+    }
     const save = form.querySelector("[data-tpg-collect-shared]");
     save?.addEventListener("click", async () => {
       const chatId = activeChatId;
@@ -1478,6 +1500,7 @@
       <h5 class="tpg-section-title">단어장</h5>
       <dialog data-tpg-shared-dialog class="tpg-shared-dialog" aria-label="단어장 불러오기">
         <h5 class="tpg-section-title">단어장 불러오기</h5>
+        <label class="tpg-toggle-row">새 채팅에 단어장 자동 불러오기<input type="checkbox" data-tpg-auto-shared></label>
         <label class="tpg-toggle-row">전체 공용<input type="checkbox" data-tpg-include-global checked></label>
         <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
         <details data-tpg-shared>
@@ -2250,6 +2273,7 @@
     .then((value) => {
       storedConfig = normalizeStoredConfig(value?.config);
       sharedGlossaries = normalizeSharedGlossaries(value?.sharedGlossaries);
+      autoImportSharedGlossaries = value?.shell?.autoImportSharedGlossaries === true;
       void automaticTranslation.start(value).catch((error) => marinara.log.warn("자동 번역 초기화 실패", error));
       injectPanels();
     })

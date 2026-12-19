@@ -606,19 +606,36 @@
     return operation;
   }
 
+  const pendingNewGlossaries = new Map();
+
+  async function finishNewGlossary(id) {
+    const pending = pendingNewGlossaries.get(id);
+    if (!pending) return;
+    if (!pending.operation) {
+      pending.operation = initializeCreatedChatGlossary({ id, characterIds: pending.characterIds })
+        .then(() => { if (pendingNewGlossaries.get(id) === pending) pendingNewGlossaries.delete(id); })
+        .catch(error => {
+          pending.operation = null;
+          marinara.log.warn("신규 채팅 단어장 불러오기 실패", error);
+          showTranslationLimitError("채팅 단어장을 불러오지 못했습니다. 채팅 설정에서 직접 불러와 주세요.");
+        });
+    }
+    await pending.operation;
+  }
+
   async function routedFetch(input, init, context) {
     const method = requestMethod(input, init);
     const pathname = requestPathname(input);
-    if (pathname === "/api/chats" && method === "POST" && new URL(requestUrl(input), window.location.href).origin === new URL(window.location.href).origin) {
+    const sameOrigin = new URL(requestUrl(input), window.location.href).origin === new URL(window.location.href).origin;
+    if (sameOrigin && pathname === "/api/chats" && method === "POST") {
       const response = await originalFetch.call(window, input, init);
       if (response.ok) {
         try {
-          {
-            const chat = await response.clone().json();
-            if (typeof chat?.id === "string" && chat.id && Array.isArray(chat.characterIds) &&
-                chat.characterIds.every(id => typeof id === "string" && id)) {
-              await initializeCreatedChatGlossary(chat);
-            }
+          const chat = await response.clone().json();
+          if (typeof chat?.id === "string" && chat.id && Array.isArray(chat.characterIds) &&
+              chat.characterIds.every(id => typeof id === "string" && id)) {
+            if (chat.characterIds.length) await initializeCreatedChatGlossary(chat);
+            else pendingNewGlossaries.set(chat.id, { characterIds: [], operation: null });
           }
         } catch (error) {
           marinara.log.warn("신규 채팅 단어장 불러오기 실패", error);
@@ -626,6 +643,41 @@
         }
       }
       return response;
+    }
+    if (sameOrigin && pendingNewGlossaries.size) {
+      const match = pathname.match(/^\/api\/chats\/([^/]+)(?:\/(metadata|messages))?$/);
+      const id = match && decodeURIComponent(match[1]);
+      const pending = id && pendingNewGlossaries.get(id);
+      if (pending && method === "POST" && match[2] === "messages") await finishNewGlossary(id);
+      if (pending && ((method === "PATCH" && match[2] !== "messages") || (method === "DELETE" && !match[2]))) {
+        const response = await originalFetch.call(window, input, init);
+        if (response.ok) {
+          if (method === "DELETE") pendingNewGlossaries.delete(id);
+          else {
+            try {
+              const chat = await response.clone().json();
+              if (Array.isArray(chat.characterIds) && chat.characterIds.every(value => typeof value === "string" && value)) {
+                pending.characterIds = chat.characterIds;
+              }
+              const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : "");
+              const body = typeof raw === "string" ? JSON.parse(raw || "{}") : {};
+              if (match[2] === "metadata" && body.conversationSetupComplete === true) await finishNewGlossary(id);
+            } catch (error) {
+              marinara.log.warn("신규 채팅 설정 확인 실패", error);
+            }
+          }
+        }
+        return response;
+      }
+      if (method === "POST" && pathname === "/api/generate") {
+        try {
+          const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : "");
+          const body = typeof raw === "string" ? JSON.parse(raw || "{}") : {};
+          if (typeof body.chatId === "string") await finishNewGlossary(body.chatId);
+        } catch (error) {
+          marinara.log.warn("신규 채팅 생성 확인 실패", error);
+        }
+      }
     }
     if (!pathname.endsWith("/api/translate") || method !== "POST") {
       return originalFetch.call(window, input, init);

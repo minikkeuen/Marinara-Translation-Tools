@@ -1496,14 +1496,14 @@
         <label class="tpg-toggle-row">새 채팅에 단어장 자동 불러오기<input type="checkbox" data-tpg-auto-shared></label>
         <label class="tpg-toggle-row">전체 공용<input type="checkbox" data-tpg-include-global checked></label>
         <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
-        <details data-tpg-shared>
-        <summary>공용 단어장 관리</summary>
+        <div data-tpg-shared class="tpg-shared-editor">
+        <h5 class="tpg-section-title">공용 단어장 관리</h5>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <div class="tpg-actions"><button type="button" data-tpg-save-shared>공용 단어장 저장</button></div>
         <pre data-tpg-shared-conflict hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
         <span class="tpg-status" role="status" aria-live="polite"></span>
-        </details>
+        </div>
         <div class="tpg-actions"><button type="button" data-tpg-close-shared>취소</button><button type="button" data-tpg-import-shared>불러오기</button></div>
       </dialog>
       <div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button><button type="button" data-tpg-collect-shared>저장</button></div>
@@ -2187,10 +2187,10 @@
     .tpg-shared-dialog > .tpg-section-title { margin: 0 0 4px; font-size: 1rem; line-height: 1.4; }
     .tpg-shared-dialog > .tpg-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; min-height: 28px; font-size: .875rem; }
     .tpg-shared-dialog > .tpg-toggle-row input { flex: none; margin: 0; }
-    .tpg-shared-dialog > details { border-top: 1px solid var(--border); padding-top: 12px; }
-    .tpg-shared-dialog > details[open] { display: grid; gap: 8px; }
-    .tpg-shared-dialog > details > summary { cursor: pointer; font-size: .875rem; }
-    .tpg-shared-dialog > details > textarea { box-sizing: border-box; width: 100%; }
+    .tpg-shared-dialog > .tpg-shared-editor { border-top: 1px solid var(--border); padding-top: 12px; }
+    .tpg-shared-dialog > .tpg-shared-editor { display: grid; gap: 8px; }
+    .tpg-shared-dialog > .tpg-shared-editor > h5 { margin: 0; font-size: .875rem; }
+    .tpg-shared-dialog > .tpg-shared-editor > textarea { box-sizing: border-box; width: 100%; }
     .tpg-shared-dialog > .tpg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
     .tpg-shared-dialog > .tpg-actions > button { min-height: 36px; padding-inline: 14px; font-size: .8125rem; }
     .tpg-shared-dialog [data-tpg-import-shared] { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }

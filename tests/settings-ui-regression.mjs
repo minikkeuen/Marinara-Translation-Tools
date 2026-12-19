@@ -241,6 +241,32 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   await button.handlers.click();
   assert.equal(editor.value, "Keep = 유지\nA = 가\nG = 지");
   assert.equal(button.disabled, false);
+  // Verify the real import handler does not issue unnecessary requests.
+  const globalChoice = { checked: true }, characterChoice = { checked: false };
+  const selectiveButton = control();
+  let reads = 0, writes = 0, chatReads = 0;
+  box.marinara.storage.get = async () => { reads++; return store; };
+  box.marinara.storage.patch = async patch => { writes++; store = { ...store, ...patch }; return store; };
+  box.window.fetch = async () => { chatReads++; return { ok: true, json: async () => ({ characterIds: ["a"] }) }; };
+  api.setupSharedGlossaryImport({ ...form, querySelector(selector) {
+    return ({ "[data-tpg-import-shared]": selectiveButton, "[data-tpg-include-global]": globalChoice, "[data-tpg-include-character]": characterChoice, "[data-tpg-status]": status })[selector] ?? null;
+  } });
+  editor.value = "";
+  await selectiveButton.handlers.click();
+  assert.equal(editor.value, "G = 지");
+  assert.equal(reads, 1);
+  assert.equal(chatReads, 0);
+  globalChoice.checked = false;
+  await selectiveButton.handlers.click();
+  assert.equal(reads, 1);
+  assert.equal(chatReads, 0);
+  characterChoice.checked = true;
+  await selectiveButton.handlers.click();
+  assert.equal(editor.value, "G = 지\nA = 가");
+  assert.equal(reads, 2);
+  assert.equal(chatReads, 1);
+  await api.saveSharedGlossary(null, "G = 지", "G = 지");
+  assert.equal(writes, 0);
   const sharedEditor = control(), save = control(), sharedStatus = control(), conflict = control();
   const panel = { querySelector(selector) { return ({ textarea: sharedEditor, "[data-tpg-save-shared]": save, "[role=status]": sharedStatus, "[data-tpg-shared-conflict]": conflict })[selector]; } };
   api.setupSharedGlossaryEditor({ querySelector() { return panel; } });

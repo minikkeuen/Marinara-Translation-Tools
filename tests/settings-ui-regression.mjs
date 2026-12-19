@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -219,7 +219,7 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   const control = () => ({ value: "", disabled: false, textContent: "", dataset: {}, handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; } });
   const button = control(), editor = control(), status = control();
   editor.value = "Keep = 유지";
-  const form = { isConnected: true, querySelector(selector) { return selector === "[data-tpg-import-shared]" ? button : status; }, elements: { namedItem() { return editor; } } };
+  const form = { isConnected: true, querySelector(selector) { return ({ "[data-tpg-import-shared]": button, "[data-tpg-status]": status })[selector] ?? null; }, elements: { namedItem() { return editor; } } };
   api.setupSharedGlossaryImport(form);
   let resolveFetch, fetches = 0, signalFetch;
   const fetchStarted = new Promise(resolve => { signalFetch = resolve; });
@@ -260,5 +260,18 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   await save.handlers.click();
   assert.equal(store.sharedGlossaries.global, "Draft = 초안\nExternal = 외부");
   assert.equal(conflict.hidden, true);
+  assert.equal(api.collectCharacterGlossary("A = 가", "A = 가\n초안 = Draft\nNew = 신규", store.sharedGlossaries.global), "A = 가\nNew = 신규");
+  const before = store.sharedGlossaries.characters.a;
+  store = { ...store, shell: { autoImportSharedGlossaries: false } };
+  assert.equal(await api.collectChatGlossary("second", "New = 신규", true), false);
+  assert.equal(store.sharedGlossaries.characters.a, before);
+  await api.collectChatGlossary("second", "New = 신규\nDraft = 초안", false);
+  assert.equal(store.sharedGlossaries.characters.a, before + "\nNew = 신규");
+  store = { ...store, shell: { autoImportSharedGlossaries: true } };
+  await api.collectChatGlossary("second", "Next = 다음", true);
+  assert.equal(store.sharedGlossaries.characters.a, before + "\nNew = 신규\nNext = 다음");
+  box.window.fetch = async () => ({ ok: true, json: async () => ({ characterIds: ["a", "b"] }) });
+  assert.equal(await api.collectChatGlossary("group", "Group = 그룹", true), false);
+  await assert.rejects(api.collectChatGlossary("group", "Group = 그룹", false), /한 명/);
 }
 console.log("Shared glossary storage recovery, import race and save handler checks passed.");

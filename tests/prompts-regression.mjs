@@ -64,7 +64,10 @@ function load(text) {
 const current = load(source);
 const fingerprints = JSON.parse(fs.readFileSync(path.join(root, "tests/prompt-fingerprints.json"), "utf8"));
 for (const [name, expected] of Object.entries(fingerprints)) {
-  const actual = createHash("sha256").update(JSON.stringify(name === "ADDITIONAL_BUILTIN_PRESETS" ? current[name].slice(0, 5) : current[name])).digest("hex");
+  const presets = name === "ADDITIONAL_BUILTIN_PRESETS" ? current[name].slice(0, 5)
+    : name === "PARAPHRASE_V2_PRESETS" ? current.ADDITIONAL_BUILTIN_PRESETS.slice(5)
+    : current[name];
+  const actual = createHash("sha256").update(JSON.stringify(presets)).digest("hex");
   assert.equal(actual, expected, `${name}: prompt text or preset metadata changed`);
 }
 const json = (value) => JSON.parse(JSON.stringify(value));
@@ -117,7 +120,7 @@ for (const state of states) {
       .replace("- 문맥상 명확한 경우 주어를 생략한다.", "- 원문의 어순·품사·문장 구조·연결 방식에 얽매이지 않고 자연스러운 한국어 문장으로 재구성한다.\n- 문맥상 명확한 주어·대명사·소유격과 불필요한 반복 표현은 생략한다.")
       .replace("- 욕설·비속어·애칭·관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.", "- 욕설·비속어·애칭은 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.")
       .replace("- 관용구·숙어·비유는 원문의 의미와 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n", "")
-      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 단어·구절을 일대일로 대응하지 않고, 특히 동사와 형용사의 사전적 직역을 피하여 대상과 상황에 맞는 자연스러운 한국어 어휘와 서술어를 사용한다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n")
+      .replace("## 어휘·표현\n\n", "## 어휘·표현\n\n- 원문의 단어·구절을 일대일로 대응하지 않고, 특히 동사와 형용사의 사전적 직역을 피하여 대상과 상황에 맞는 자연스러운 한국어 어휘와 서술어를 사용한다.\n- 관용구·숙어·비유는 표면적 표현을 직역하지 않고, 원문의 의미와 정서적 효과를 살리는 자연스러운 한국어 표현으로 현지화한다.\n- 수치는 문맥상 한글 표기가 더 자연스러운 경우를 제외하고 아라비아 숫자로 표기한다.\n")
       .replace("- Output ONLY the translated text.", "- Preserve factual details, actions, their agents, quantities, and sequence of events.\n- Output ONLY the translated text.")
       .replace("## 대사\n\n", "## 대사\n\n" + koreanTagRule + "\n" + koreanActionRule + "\n" + koreanActionExamples + "\n")
       .replace("- 대사는 원문의 말투와 뉘앙스를 살리되, 인물 관계와 맥락에 따라 적절한 존비어, 높임 수준, 호칭, 어미로 재현하여 관계성과 말투가 한국어에서 자연스럽게 느껴지도록 현지화한다.", "- 원문의 말투와 뉘앙스를 살리면서 인물 관계와 맥락에 맞는 자연스러운 한국어 존비어·높임 수준·호칭·어미를 사용한다.");

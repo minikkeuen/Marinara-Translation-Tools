@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig,
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries,
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -172,3 +172,26 @@ assert.equal(saved.at(-1).config.chats["chat-other"].glossary, "other = 다른")
 assert.equal(saved.at(-1).config.chats["chat-test"].translateAfterPostProcessing, true);
 assert.equal(saved.at(-1).config.chats["chat-other"].translateAfterPostProcessing, false);
 console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, native preset/voice application and glossary isolation passed.");
+
+// Shared glossary imports preserve the existing chat text and never mutate storage.
+{
+  const shared = api.normalizeSharedGlossaries({ global: "Patron = 후원자\nBond = 유대\nSuppressor = 억제제", characters: { a: "Patron = 후원인\nBond = 본딩", b: "Bond = 결속" } });
+  const existing = "# keep formatting\nPatron=후견인";
+  const single = api.importSharedGlossaries(existing, shared, ["a"]);
+  assert.equal(single.text, existing + "\nBond = 본딩\nSuppressor = 억제제");
+  assert.equal(single.count, 2);
+  assert.equal(api.importSharedGlossaries(single.text, shared, ["a"]).count, 0);
+  assert.equal(api.importSharedGlossaries("후원인 = Patron", shared, ["a"]).text, "후원인 = Patron\nBond = 본딩\nSuppressor = 억제제");
+  const group = api.importSharedGlossaries(existing, shared, ["a", "b"]);
+  assert.equal(group.text, existing + "\nSuppressor = 억제제");
+  assert(group.conflictCount > 0);
+  assert.equal(api.importSharedGlossaries(existing, shared, ["b", "a"]).text, group.text);
+  assert.equal(api.importSharedGlossaries("", shared, []).count, 3);
+  assert.equal(api.importSharedGlossaries("", shared, ["a", "a"]).count, 3);
+  assert.equal(api.importSharedGlossaries("raw invalid line\n", api.normalizeSharedGlossaries(null), []).text, "raw invalid line\n");
+  assert.equal(shared.characters.a, "Patron = 후원인\nBond = 본딩");
+  assert(formMarkup.includes("data-tpg-save-shared"));
+  assert(formMarkup.includes("data-tpg-load-characters"));
+  assert(formMarkup.includes("data-tpg-import-shared"));
+  assert(source.includes('panel.querySelector("[data-tpg-save-shared]")'));
+}

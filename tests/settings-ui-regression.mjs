@@ -54,7 +54,7 @@ const box = {
   document, URL, Request, Headers, Event,
   HTMLTextAreaElement: Element,
   localStorage: { getItem() { return "chat-test"; } },
-  window: { location: { href: "http://localhost/" }, fetch() {} },
+  window: { location: { href: "http://localhost/" }, fetch(...args) { return box.transport(...args); } },
   marinara: {
     extension: { id: "test" }, onCleanup() {},
     storage: { async patch(value) { saved.push(value); return value; } },
@@ -63,7 +63,7 @@ const box = {
   voiceSync() { voiceSyncs++; },
 };
 vm.runInNewContext(source.replace(marker, `
-  globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
+  globalThis.api = { routedFetch, injectPanels, nativePromptTextareas, applyPreset,
     composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, initializeCreatedChatGlossary, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
@@ -329,3 +329,37 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
 
 }
 console.log("Shared glossary storage recovery, import race and save handler checks passed.");
+
+ // Native empty-chat setup uses real intercepted requests, not direct import calls.
+{
+  let store = { config: api.normalizeStoredConfig({}), shell: { autoImportSharedGlossaries: true },
+    sharedGlossaries: { schemaVersion: 1, global: "G = 공용", characters: { a: "A = 가", b: "B = 나", c: "C = 다" } } };
+  let reads = 0, writes = 0;
+  box.marinara.storage.get = async () => { reads++; return store; };
+  box.marinara.storage.patch = async patch => { writes++; store = { ...store, ...patch }; return store; };
+  let payload;
+  box.transport = async () => ({ ok: true, clone: () => ({ json: async () => payload }) });
+  const send = async (path, method, body, result) => {
+    payload = result;
+    return api.routedFetch(path, { method, body: JSON.stringify(body) });
+  };
+  await send("/api/chats", "POST", {}, { id: "native", characterIds: [] });
+  await send("/api/chats/native", "PATCH", { characterIds: ["a"] }, { characterIds: ["a"] });
+  await send("/api/chats/native", "PATCH", { characterIds: ["b", "c"] }, { characterIds: ["b", "c"] });
+  assert.equal(reads, 0);
+  await send("/api/chats/native/messages", "POST", {}, {});
+  assert.equal(store.config.chats.native.glossary, "B = 나\nC = 다\nG = 공용");
+  assert.equal(writes, 1);
+  await send("/api/chats/native", "PATCH", { characterIds: ["a"] }, { characterIds: ["a"] });
+  await send("/api/generate", "POST", { chatId: "native" }, {});
+  assert.equal(writes, 1);
+  await send("/api/chats/old", "PATCH", { characterIds: ["a"] }, { characterIds: ["a"] });
+  assert.equal(store.config.chats.old, undefined);
+  store.shell.autoImportSharedGlossaries = false;
+  await send("/api/chats", "POST", {}, { id: "off-native", characterIds: [] });
+  await send("/api/chats/off-native", "PATCH", { characterIds: ["a"] }, { characterIds: ["a"] });
+  await send("/api/generate", "POST", { chatId: "off-native" }, {});
+  assert.equal(store.config.chats["off-native"], undefined);
+  assert.equal(writes, 1);
+}
+console.log("Native empty-chat glossary request lifecycle checks passed.");

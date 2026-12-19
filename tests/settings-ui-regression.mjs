@@ -361,5 +361,28 @@ console.log("Shared glossary storage recovery, import race and save handler chec
   await send("/api/generate", "POST", { chatId: "off-native" }, {});
   assert.equal(store.config.chats["off-native"], undefined);
   assert.equal(writes, 1);
+  store.shell.autoImportSharedGlossaries = true;
+  box.marinara.log = { warn() {} };
+  await send("/api/chats", "POST", {}, { id: "conversation", characterIds: [] });
+  await send("/api/chats/conversation", "PATCH", { characterIds: ["a"] }, { characterIds: ["a"] });
+  await send("/api/chats/conversation/metadata", "PATCH", { conversationSetupComplete: true }, { characterIds: ["a"] });
+  assert.equal(store.config.chats.conversation.glossary, "A = 가\nG = 공용");
+  assert.equal(writes, 2);
+  await send("/api/chats", "POST", {}, { id: "discarded", characterIds: [] });
+  await send("/api/chats/discarded", "DELETE", {}, {});
+  await send("/api/generate", "POST", { chatId: "discarded" }, {});
+  assert.equal(store.config.chats.discarded, undefined);
+  assert.equal(writes, 2);
+  await send("/api/chats", "POST", {}, { id: "retry-native", characterIds: [] });
+  await send("/api/chats/retry-native", "PATCH", { characterIds: ["b"] }, { characterIds: ["b"] });
+  const patch = box.marinara.storage.patch;
+  box.marinara.storage.patch = async () => { throw new Error("storage unavailable"); };
+  await send("/api/generate", "POST", { chatId: "retry-native" }, {});
+  assert.equal(store.config.chats["retry-native"], undefined);
+  box.marinara.storage.patch = patch;
+  await send("/api/generate", "POST", { chatId: "retry-native" }, {});
+  assert.equal(store.config.chats["retry-native"].glossary, "B = 나\nG = 공용");
+  assert.equal(writes, 3);
+
 }
 console.log("Native empty-chat glossary request lifecycle checks passed.");

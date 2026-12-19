@@ -1136,6 +1136,64 @@
     state.dirty = false;
   }
 
+  function mergeSharedGlossaries(existing, sources) {
+    const used = new Set(parseGlossary(existing).flatMap(pair => [pair.left, pair.right]));
+    const added = [];
+    for (const source of sources) {
+      for (const pair of parseGlossary(source)) {
+        if (used.has(pair.left) || used.has(pair.right)) continue;
+        used.add(pair.left);
+        used.add(pair.right);
+        added.push(pair.left + " = " + pair.right);
+      }
+    }
+    return { text: added.length ? existing + (existing && !existing.endsWith("\n") ? "\n" : "") + added.join("\n") : existing, count: added.length };
+  }
+
+  function setupSharedGlossaryImport(form) {
+    const button = form.querySelector("[data-tpg-import-shared]");
+    button.addEventListener("click", async () => {
+      const chatId = activeChatId;
+      button.disabled = true;
+      try {
+        const storage = await marinara.storage.get();
+        const shared = normalizeSharedGlossaries(storage?.sharedGlossaries);
+        let ids = [];
+        if (chatId) {
+          const response = await window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } });
+          if (!response.ok) throw new Error("채팅 캐릭터 조회 실패");
+          const chat = await response.json();
+          ids = Array.isArray(chat.characterIds) ? chat.characterIds : parseMessageExtra(chat.characterIds);
+          if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id)) throw new Error("채팅 캐릭터 응답 오류");
+        }
+        if (activeChatId !== chatId || !form.isConnected) return;
+        const editor = form.elements.namedItem("glossary");
+        const sources = [...new Set(ids)].map(id => shared.characters[id] ?? "");
+        // Do not resolve conflicting character mappings by arbitrary participant order.
+        const partners = new Map();
+        for (const source of sources) {
+          for (const { left, right } of parseGlossary(source)) {
+            for (const [a, b] of [[left, right], [right, left]]) {
+              if (!partners.has(a)) partners.set(a, new Set());
+              partners.get(a).add(b);
+            }
+          }
+        }
+        const conflicts = new Set([...partners].filter(([, values]) => values.size > 1).map(([key]) => key));
+        const blocked = new Set(conflicts);
+        for (const key of conflicts) for (const partner of partners.get(key)) blocked.add(partner);
+        const safeSources = [...sources, shared.global].map(source => parseGlossary(source)
+          .filter(pair => !blocked.has(pair.left) && !blocked.has(pair.right))
+          .map(pair => pair.left + " = " + pair.right).join("\n"));
+        const merged = mergeSharedGlossaries(editor.value, safeSources);
+        editor.value = merged.text;
+        setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (conflicts.size ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");
+      } catch (error) {
+        if (activeChatId === chatId && form.isConnected) setStatus(form, error instanceof Error ? error.message : "공용 단어장 불러오기 실패", "error");
+      } finally { button.disabled = false; }
+    });
+  }
+
   function setupSharedGlossaryEditor(form) {
     const panel = form.querySelector("[data-tpg-shared]");
     const scope = panel.querySelector("select");
@@ -1331,6 +1389,7 @@
         <div class="tpg-actions"><button type="button">공용 단어장 저장</button></div>
         <span class="tpg-status" role="status" aria-live="polite"></span>
       </details>
+      <div class="tpg-actions"><button type="button" data-tpg-import-shared>공용 단어장 불러오기</button></div>
       <textarea class="tpg-standalone-textarea" name="glossary" rows="3" spellcheck="false" aria-label="단어장" placeholder="마리나라 = Marinara&#10;로어북 = lorebook&#10;누들 = Noodle"></textarea>
       <p class="tpg-help">한 줄에 한 쌍을 입력하세요. 좌우 순서와 관계없이 양방향으로 적용됩니다.</p>
       <label class="tpg-toggle-row">
@@ -1424,6 +1483,7 @@
     form._choosingUpgrade = false;
     forms.add(form);
     setupSharedGlossaryEditor(form);
+    setupSharedGlossaryImport(form);
     form.querySelector('[data-tpg-upgrade]').addEventListener('click', () => {
       form._choosingUpgrade = true;
       syncUpgradeControls(form);

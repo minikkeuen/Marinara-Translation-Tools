@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, initializeCreatedChatGlossary, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -273,5 +273,17 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   box.window.fetch = async () => ({ ok: true, json: async () => ({ characterIds: ["a", "b"] }) });
   assert.equal(await api.collectChatGlossary("group", "Group = 그룹", true), false);
   await assert.rejects(api.collectChatGlossary("group", "Group = 그룹", false), /한 명/);
+  store = { ...store, config: api.normalizeStoredConfig({ defaults: { glossary: "Default = 기본" }, chats: { existing: { glossary: "Keep = 유지" } } }), shell: { autoImportSharedGlossaries: false } };
+  assert.equal(await api.initializeCreatedChatGlossary({ id: "off", characterIds: ["a"] }), false);
+  assert.equal(store.config.chats.off, undefined);
+  store = { ...store, shell: { autoImportSharedGlossaries: true } };
+  assert.equal(await api.initializeCreatedChatGlossary({ id: "existing", characterIds: ["a"] }), false);
+  assert.equal(store.config.chats.existing.glossary, "Keep = 유지");
+  assert.equal(await api.initializeCreatedChatGlossary({ id: "new", characterIds: ["a"] }), true);
+  assert(store.config.chats.new.glossary.includes("Default = 기본"));
+  assert(store.config.chats.new.glossary.includes("A = 가"));
+  assert(store.config.chats.new.glossary.includes("Draft = 초안"));
+  assert.equal(await api.initializeCreatedChatGlossary({ id: "new", characterIds: ["a"] }), false);
+
 }
 console.log("Shared glossary storage recovery, import race and save handler checks passed.");

@@ -582,6 +582,26 @@
     }
   }
 
+  function initializeCreatedChatGlossary(chat) {
+    const operation = configWriteQueue.catch(() => undefined).then(async () => {
+      const storage = await marinara.storage.get();
+      if (storage?.shell?.autoImportSharedGlossaries !== true) return false;
+      const current = normalizeStoredConfig(storage?.config ?? storedConfig);
+      if (Object.prototype.hasOwnProperty.call(current.chats, chat.id)) return false;
+      const raw = storage.sharedGlossaries;
+      if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
+      const scope = current.defaults;
+      const merged = importSharedGlossaries(scope.glossary, normalizeSharedGlossaries(raw), chat.characterIds);
+      if (!merged.count) return false;
+      const next = normalizeStoredConfig({ ...current, chats: { ...current.chats, [chat.id]: { ...scope, glossary: merged.text } } });
+      const saved = await marinara.storage.patch({ config: next });
+      storedConfig = normalizeStoredConfig(saved?.config ?? next);
+      return true;
+    });
+    configWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
   async function routedFetch(input, init, context) {
     const method = requestMethod(input, init);
     const pathname = requestPathname(input);
@@ -589,20 +609,11 @@
       const response = await originalFetch.call(window, input, init);
       if (response.ok) {
         try {
-          const storage = await marinara.storage.get();
-          if (storage?.shell?.autoImportSharedGlossaries === true) {
+          {
             const chat = await response.clone().json();
             if (typeof chat?.id === "string" && chat.id && Array.isArray(chat.characterIds) &&
                 chat.characterIds.every(id => typeof id === "string" && id)) {
-              await queueConfigWrite(current => {
-                if (Object.prototype.hasOwnProperty.call(current.chats, chat.id)) return current;
-                const raw = storage.sharedGlossaries;
-                if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
-                const scope = current.defaults;
-                const merged = importSharedGlossaries(scope.glossary, normalizeSharedGlossaries(raw), chat.characterIds);
-                if (!merged.count) return current;
-                return { ...current, chats: { ...current.chats, [chat.id]: { ...scope, glossary: merged.text } } };
-              }, false);
+              await initializeCreatedChatGlossary(chat);
             }
           }
         } catch (error) {

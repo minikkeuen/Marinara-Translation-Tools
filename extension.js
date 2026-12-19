@@ -2185,6 +2185,7 @@
     .tpg-shared-dialog > .tpg-section-title { margin: 0 0 4px; font-size: 1rem; line-height: 1.4; }
     .tpg-shared-dialog > .tpg-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; min-height: 28px; font-size: .875rem; }
     .tpg-shared-dialog > .tpg-toggle-row input { flex: none; margin: 0; }
+    .tpg-shared-dialog > .tpg-toggle-row:focus-within { outline: none; box-shadow: none; }
     .tpg-shared-dialog > .tpg-shared-editor { border-top: 1px solid var(--border); padding-top: 12px; }
     .tpg-shared-dialog > .tpg-shared-editor { display: grid; gap: 8px; }
     .tpg-shared-dialog .tpg-shared-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

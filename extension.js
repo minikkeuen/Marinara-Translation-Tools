@@ -1154,16 +1154,18 @@
     const button = form.querySelector("[data-tpg-import-shared]");
     button.addEventListener("click", async () => {
       const chatId = activeChatId;
+      if (!chatId) { setStatus(form, "채팅을 먼저 선택하세요.", "error"); return; }
       button.disabled = true;
       try {
         const storage = await marinara.storage.get();
+        if (storage?.sharedGlossaries?.schemaVersion != null && storage.sharedGlossaries.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
         const shared = normalizeSharedGlossaries(storage?.sharedGlossaries);
         let ids = [];
         if (chatId) {
           const response = await window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } });
           if (!response.ok) throw new Error("채팅 캐릭터 조회 실패");
           const chat = await response.json();
-          ids = Array.isArray(chat.characterIds) ? chat.characterIds : parseMessageExtra(chat.characterIds);
+          ids = chat.characterIds;
           if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id)) throw new Error("채팅 캐릭터 응답 오류");
         }
         if (activeChatId !== chatId || !form.isConnected) return;
@@ -1215,9 +1217,15 @@
       editor.value = drafts.get(selected) ?? baseline;
     }
     show();
+    form._refreshSharedGlossary = () => {
+      remember();
+      show();
+    };
     scope.addEventListener("change", () => { remember(); show(); });
-    panel.addEventListener("toggle", async () => {
-      if (!panel.open || loaded || busy) return;
+    const load = panel.querySelector("[data-tpg-load-characters]");
+    load.addEventListener("click", async () => {
+      if (loaded || busy) return;
+      load.disabled = true;
       busy = true;
       status.textContent = "캐릭터 목록을 불러오는 중…";
       try {
@@ -1251,7 +1259,7 @@
         status.textContent = "";
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "캐릭터 목록 조회 실패";
-      } finally { busy = false; }
+      } finally { busy = false; load.disabled = loaded; }
     });
     save.addEventListener("click", async () => {
       const id = selected;
@@ -1261,6 +1269,9 @@
         await saveSharedGlossary(id || null, value);
         drafts.delete(id);
         show();
+        for (const other of forms) {
+          if (other !== form && other.isConnected) other._refreshSharedGlossary?.();
+        }
         status.textContent = "공용 단어장을 저장했습니다.";
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "공용 단어장 저장 실패";
@@ -1384,6 +1395,7 @@
       <details data-tpg-shared>
         <summary>공용 단어장 관리</summary>
         <select aria-label="공용 단어장 범위"><option value="">전체 공용</option></select>
+        <button type="button" data-tpg-load-characters>캐릭터별 단어장 선택</button>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <div class="tpg-actions"><button type="button">공용 단어장 저장</button></div>

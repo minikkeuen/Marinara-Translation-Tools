@@ -1490,7 +1490,7 @@
         <textarea class="tpg-standalone-textarea" name="freeContext" rows="2" maxlength="1000" spellcheck="false" aria-label="기타 번역 지침" placeholder="현대 한국 배경의 범죄 스릴러 / 중세 유럽풍 판타지 / 현대 일본 배경의 학원물"></textarea>
         <p class="tpg-help">장르·시대·지역·배경에 맞는 어휘와 용어를 선택하기 위한 참고 정보로만 전달합니다.</p>
       </div>
-      <h5 class="tpg-section-title">단어장</h5>
+      <div class="tpg-glossary-heading"><h5 class="tpg-section-title">단어장</h5><div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button><button type="button" data-tpg-collect-shared title="현재 단어장을 캐릭터 단어장에 저장">캐릭터 단어장에 저장</button></div></div>
       <dialog data-tpg-shared-dialog class="tpg-shared-dialog" aria-label="단어장 불러오기">
         <h5 class="tpg-section-title">단어장 불러오기</h5>
         <label class="tpg-toggle-row">새 채팅에 단어장 자동 불러오기<input type="checkbox" data-tpg-auto-shared></label>
@@ -1504,7 +1504,6 @@
         </div>
         <div class="tpg-actions"><button type="button" data-tpg-close-shared>취소</button><button type="button" data-tpg-import-shared>불러오기</button></div>
       </dialog>
-      <div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button><button type="button" data-tpg-collect-shared>저장</button></div>
       <textarea class="tpg-standalone-textarea" name="glossary" rows="3" spellcheck="false" aria-label="단어장" placeholder="마리나라 = Marinara&#10;로어북 = lorebook&#10;누들 = Noodle"></textarea>
       <p class="tpg-help">한 줄에 한 쌍을 입력하세요. 좌우 순서와 관계없이 양방향으로 적용됩니다.</p>
       <label class="tpg-toggle-row">
@@ -2185,6 +2184,9 @@
     .tpg-shared-dialog > .tpg-section-title { margin: 0 0 4px; font-size: 1rem; line-height: 1.4; }
     .tpg-shared-dialog > .tpg-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; min-height: 28px; font-size: .875rem; }
     .tpg-shared-dialog > .tpg-toggle-row input { flex: none; margin: 0; }
+    .tpg-glossary-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .tpg-glossary-heading > .tpg-section-title { margin: 0; }
+    .tpg-glossary-heading > .tpg-actions { display: flex; justify-content: flex-end; gap: 6px; margin: 0 0 0 auto; }
     .tpg-shared-dialog > .tpg-toggle-row:focus-within { outline: none; box-shadow: none; }
     .tpg-shared-dialog > .tpg-shared-editor { border-top: 1px solid var(--border); padding-top: 12px; }
     .tpg-shared-dialog > .tpg-shared-editor { display: grid; gap: 8px; }

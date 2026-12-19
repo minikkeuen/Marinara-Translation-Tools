@@ -199,6 +199,7 @@
   const originalFetch = window.fetch;
   const forms = new Set();
   let storedConfig = null;
+  let sharedGlossaries = null;
   let configWriteQueue = Promise.resolve();
   let presetDeletionPending = false;
   let activeChatId = readActiveChatId();
@@ -320,6 +321,36 @@
       defaults: normalizeScope(source.defaults),
       chats,
     };
+  }
+
+  function normalizeSharedGlossaries(value) {
+    const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    const characters = Object.create(null);
+    if (source.characters && typeof source.characters === "object" && !Array.isArray(source.characters)) {
+      for (const [id, glossary] of Object.entries(source.characters)) {
+        if (id && typeof glossary === "string") characters[id] = glossary;
+      }
+    }
+    return { schemaVersion: 1, global: typeof source.global === "string" ? source.global : "", characters };
+  }
+
+  function saveSharedGlossary(characterId, glossary) {
+    const operation = configWriteQueue.catch(() => undefined).then(async () => {
+      const storage = await marinara.storage.get();
+      const raw = storage?.sharedGlossaries;
+      if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("Unsupported shared glossary version");
+      const next = normalizeSharedGlossaries(raw);
+      if (characterId === null) next.global = glossary;
+      else if (typeof characterId === "string" && characterId) {
+        if (glossary) next.characters[characterId] = glossary;
+        else delete next.characters[characterId];
+      } else throw new Error("Invalid character ID");
+      const saved = await marinara.storage.patch({ sharedGlossaries: next });
+      sharedGlossaries = normalizeSharedGlossaries(saved?.sharedGlossaries ?? next);
+      return sharedGlossaries;
+    });
+    configWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 
   function currentScope(config = storedConfig, chatId = activeChatId) {
@@ -1965,11 +1996,13 @@
     .get()
     .then((value) => {
       storedConfig = normalizeStoredConfig(value?.config);
+      sharedGlossaries = normalizeSharedGlossaries(value?.sharedGlossaries);
       void automaticTranslation.start(value).catch((error) => marinara.log.warn("자동 번역 초기화 실패", error));
       injectPanels();
     })
     .catch((error) => {
       storedConfig = normalizeStoredConfig(null);
+      sharedGlossaries = normalizeSharedGlossaries(null);
       void automaticTranslation.start(null).catch((failure) => marinara.log.warn("자동 번역 초기화 실패", failure));
       marinara.log.warn(`${EXTENSION_LABEL}: 저장된 설정을 불러오지 못해 기본값을 사용합니다.`, error);
       injectPanels();

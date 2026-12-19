@@ -1606,7 +1606,7 @@
       <div class="tpg-glossary-heading"><h5 class="tpg-section-title">단어장</h5><div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button><button type="button" data-tpg-collect-shared title="현재 단어장을 캐릭터 단어장에 저장">캐릭터 단어장에 저장</button></div></div>
       <dialog data-tpg-shared-dialog class="tpg-shared-dialog" aria-label="단어장 불러오기">
         <h5 class="tpg-section-title">단어장 불러오기</h5>
-        <label class="tpg-toggle-row">새 채팅에 단어장 자동 불러오기<input type="checkbox" data-tpg-auto-shared></label>
+        <label hidden class="tpg-toggle-row">새 채팅에 단어장 자동 불러오기<input type="checkbox" data-tpg-auto-shared></label>
         <label class="tpg-toggle-row">전체 공용<input type="checkbox" data-tpg-include-global checked></label>
         <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
         <div data-tpg-shared class="tpg-shared-editor">

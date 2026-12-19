@@ -241,13 +241,24 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   await button.handlers.click();
   assert.equal(editor.value, "Keep = 유지\nA = 가\nG = 지");
   assert.equal(button.disabled, false);
-  const scope = control(), sharedEditor = control(), save = control(), load = control(), sharedStatus = control();
-  const panel = { querySelector(selector) { return ({ select: scope, textarea: sharedEditor, "[data-tpg-save-shared]": save, "[data-tpg-load-characters]": load, "[role=status]": sharedStatus })[selector]; } };
+  const scope = control(), sharedEditor = control(), save = control(), load = control(), sharedStatus = control(), conflict = control();
+  const panel = { querySelector(selector) { return ({ select: scope, textarea: sharedEditor, "[data-tpg-save-shared]": save, "[data-tpg-load-characters]": load, "[role=status]": sharedStatus, "[data-tpg-shared-conflict]": conflict })[selector]; } };
   api.setupSharedGlossaryEditor({ querySelector() { return panel; } });
   sharedEditor.value = "Edited = 수정";
   await save.handlers.click();
   assert.equal(store.sharedGlossaries.global, "Edited = 수정");
   assert.equal(store.sharedGlossaries.characters.a, "A = 가");
   assert.equal(save.disabled, false);
+  store = { ...store, sharedGlossaries: { ...store.sharedGlossaries, global: "External = 외부" } };
+  sharedEditor.value = "Draft = 초안";
+  await save.handlers.click();
+  assert.equal(store.sharedGlossaries.global, "External = 외부");
+  assert.equal(sharedEditor.value, "Draft = 초안");
+  assert.equal(conflict.hidden, false);
+  assert(conflict.textContent.includes("External = 외부"));
+  sharedEditor.value += "\nExternal = 외부";
+  await save.handlers.click();
+  assert.equal(store.sharedGlossaries.global, "Draft = 초안\nExternal = 외부");
+  assert.equal(conflict.hidden, true);
 }
 console.log("Shared glossary storage recovery, import race and save handler checks passed.");

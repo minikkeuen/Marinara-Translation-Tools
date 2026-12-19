@@ -350,6 +350,10 @@
         error.currentGlossary = current;
         throw error;
       }
+      if (current === glossary) {
+        sharedGlossaries = next;
+        return sharedGlossaries;
+      }
       if (characterId === null) next.global = glossary;
       else if (typeof characterId === "string" && characterId) {
         if (glossary) next.characters[characterId] = glossary;
@@ -1303,6 +1307,12 @@
     button.addEventListener("click", async () => {
       const chatId = activeChatId;
       if (!chatId) { setStatus(form, "채팅을 먼저 선택하세요.", "error"); return; }
+      const includeGlobal = global?.checked !== false;
+      const includeCharacter = character?.checked !== false;
+      if (!includeGlobal && !includeCharacter) {
+        setStatus(form, "불러올 단어장을 선택하세요.", "info");
+        return;
+      }
       const generation = chatGeneration;
       button.disabled = true;
       try {
@@ -1310,7 +1320,7 @@
         if (storage?.sharedGlossaries?.schemaVersion != null && storage.sharedGlossaries.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
         const shared = normalizeSharedGlossaries(storage?.sharedGlossaries);
         let ids = [];
-        if (chatId) {
+        if (includeCharacter) {
           const response = await window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } });
           if (!response.ok) throw new Error("채팅 캐릭터 조회 실패");
           const chat = await response.json();
@@ -1319,7 +1329,7 @@
         }
         if (activeChatId !== chatId || chatGeneration !== generation || !form.isConnected) return;
         const editor = form.elements.namedItem("glossary");
-        const merged = importSharedGlossaries(editor.value, global?.checked === false ? { ...shared, global: "" } : shared, character?.checked === false ? [] : ids);
+        const merged = importSharedGlossaries(editor.value, includeGlobal ? shared : { ...shared, global: "" }, ids);
         dialog?.close();
         editor.value = merged.text;
         setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (merged.conflictCount ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");

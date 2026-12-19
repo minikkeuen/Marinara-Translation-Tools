@@ -342,7 +342,12 @@
       if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("Unsupported shared glossary version");
       const next = normalizeSharedGlossaries(raw);
       const current = characterId === null ? next.global : next.characters[characterId] ?? "";
-      if (expected !== undefined && current !== expected && current !== glossary) throw new Error("다른 편집창에서 단어장이 변경되었습니다. 변경 내용을 확인한 뒤 다시 저장하세요.");
+      if (expected !== undefined && current !== expected && current !== glossary) {
+        const error = new Error("다른 편집창에서 단어장이 변경되었습니다. 최신 내용을 확인하세요.");
+        error.sharedGlossaryConflict = true;
+        error.currentGlossary = current;
+        throw error;
+      }
       if (characterId === null) next.global = glossary;
       else if (typeof characterId === "string" && characterId) {
         if (glossary) next.characters[characterId] = glossary;
@@ -1211,6 +1216,7 @@
     const scope = panel.querySelector("select");
     const editor = panel.querySelector("textarea");
     const save = panel.querySelector("[data-tpg-save-shared]");
+    const conflict = panel.querySelector("[data-tpg-shared-conflict]");
     const status = panel.querySelector("[role=status]");
     let loaded = false;
     let busy = false;
@@ -1228,6 +1234,7 @@
       baseline = selected ? sharedGlossaries?.characters[selected] ?? "" : sharedGlossaries?.global ?? "";
       editor.value = drafts.get(selected) ?? baseline;
       draftBase = draftBases.get(selected) ?? baseline;
+      if (conflict) { conflict.hidden = true; conflict.textContent = ""; }
     }
     show();
     form._refreshSharedGlossary = () => {
@@ -1289,6 +1296,12 @@
         status.textContent = "공용 단어장을 저장했습니다.";
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "공용 단어장 저장 실패";
+        if (error?.sharedGlossaryConflict && conflict) {
+          conflict.hidden = false;
+          conflict.textContent = "현재 저장된 단어장:\n" + (error.currentGlossary || "(비어 있음)") + "\n위 편집 내용은 유지됩니다. 최신 내용과 비교하여 수정한 뒤 저장하세요.";
+          draftBase = error.currentGlossary;
+          draftBases.set(id, draftBase);
+        }
       } finally { save.disabled = scope.disabled = editor.disabled = false; }
     });
   }
@@ -1413,6 +1426,7 @@
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <div class="tpg-actions"><button type="button" data-tpg-save-shared>공용 단어장 저장</button></div>
+        <pre data-tpg-shared-conflict hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
         <span class="tpg-status" role="status" aria-live="polite"></span>
       </details>
       <div class="tpg-actions"><button type="button" data-tpg-import-shared>공용 단어장 불러오기</button></div>

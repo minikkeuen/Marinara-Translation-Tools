@@ -1150,6 +1150,28 @@
     return { text: added.length ? existing + (existing && !existing.endsWith("\n") ? "\n" : "") + added.join("\n") : existing, count: added.length };
   }
 
+  function importSharedGlossaries(existing, shared, ids) {
+    const used = new Set(parseGlossary(existing).flatMap(pair => [pair.left, pair.right]));
+    const sources = [...new Set(ids)].map(id => parseGlossary(shared.characters[id] ?? "").filter(pair => !used.has(pair.left) && !used.has(pair.right)).map(pair => pair.left + " = " + pair.right).join("\n"));
+    // Do not resolve conflicting character mappings by arbitrary participant order.
+    const partners = new Map();
+    for (const source of sources) {
+      for (const { left, right } of parseGlossary(source)) {
+        for (const [a, b] of [[left, right], [right, left]]) {
+          if (!partners.has(a)) partners.set(a, new Set());
+          partners.get(a).add(b);
+        }
+      }
+    }
+    const conflicts = new Set([...partners].filter(([, values]) => values.size > 1).map(([key]) => key));
+    const blocked = new Set(conflicts);
+    for (const key of conflicts) for (const partner of partners.get(key)) blocked.add(partner);
+    const safeSources = [...sources, shared.global].map(source => parseGlossary(source)
+      .filter(pair => !blocked.has(pair.left) && !blocked.has(pair.right))
+      .map(pair => pair.left + " = " + pair.right).join("\n"));
+    return { ...mergeSharedGlossaries(existing, safeSources), conflictCount: conflicts.size };
+  }
+
   function setupSharedGlossaryImport(form) {
     const button = form.querySelector("[data-tpg-import-shared]");
     button.addEventListener("click", async () => {
@@ -1170,26 +1192,9 @@
         }
         if (activeChatId !== chatId || !form.isConnected) return;
         const editor = form.elements.namedItem("glossary");
-        const sources = [...new Set(ids)].map(id => shared.characters[id] ?? "");
-        // Do not resolve conflicting character mappings by arbitrary participant order.
-        const partners = new Map();
-        for (const source of sources) {
-          for (const { left, right } of parseGlossary(source)) {
-            for (const [a, b] of [[left, right], [right, left]]) {
-              if (!partners.has(a)) partners.set(a, new Set());
-              partners.get(a).add(b);
-            }
-          }
-        }
-        const conflicts = new Set([...partners].filter(([, values]) => values.size > 1).map(([key]) => key));
-        const blocked = new Set(conflicts);
-        for (const key of conflicts) for (const partner of partners.get(key)) blocked.add(partner);
-        const safeSources = [...sources, shared.global].map(source => parseGlossary(source)
-          .filter(pair => !blocked.has(pair.left) && !blocked.has(pair.right))
-          .map(pair => pair.left + " = " + pair.right).join("\n"));
-        const merged = mergeSharedGlossaries(editor.value, safeSources);
+        const merged = importSharedGlossaries(editor.value, shared, ids);
         editor.value = merged.text;
-        setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (conflicts.size ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");
+        setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (merged.conflictCount ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");
       } catch (error) {
         if (activeChatId === chatId && form.isConnected) setStatus(form, error instanceof Error ? error.message : "공용 단어장 불러오기 실패", "error");
       } finally { button.disabled = false; }
@@ -1200,7 +1205,7 @@
     const panel = form.querySelector("[data-tpg-shared]");
     const scope = panel.querySelector("select");
     const editor = panel.querySelector("textarea");
-    const save = panel.querySelector("button");
+    const save = panel.querySelector("[data-tpg-save-shared]");
     const status = panel.querySelector("[role=status]");
     let loaded = false;
     let busy = false;
@@ -1398,7 +1403,7 @@
         <button type="button" data-tpg-load-characters>캐릭터별 단어장 선택</button>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
-        <div class="tpg-actions"><button type="button">공용 단어장 저장</button></div>
+        <div class="tpg-actions"><button type="button" data-tpg-save-shared>공용 단어장 저장</button></div>
         <span class="tpg-status" role="status" aria-live="polite"></span>
       </details>
       <div class="tpg-actions"><button type="button" data-tpg-import-shared>공용 단어장 불러오기</button></div>

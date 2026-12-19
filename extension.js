@@ -1181,9 +1181,60 @@
     return { ...mergeSharedGlossaries(existing, [...safeSources, safeGlobal]), conflictCount: conflicts.size };
   }
 
+  // Collect only non-global pairs, retaining terms from other chats.
+  function collectCharacterGlossary(existing, glossary, global) {
+    const excluded = new Set(parseGlossary(global).flatMap(pair => [pair.left, pair.right]));
+    const pairs = parseGlossary(glossary).filter(pair => !excluded.has(pair.left) && !excluded.has(pair.right));
+    return mergeSharedGlossaries(existing, [pairs.map(pair => pair.left + " = " + pair.right).join("\n")]).text;
+  }
+
+  function collectChatGlossary(chatId, glossary, automatic) {
+    if (!chatId) return Promise.resolve(false);
+    const operation = configWriteQueue.catch(() => undefined).then(async () => {
+      const storage = await marinara.storage.get();
+      if (automatic && storage?.shell?.autoImportSharedGlossaries !== true) return false;
+      const response = await window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } });
+      if (!response.ok) throw new Error("채팅 캐릭터 조회 실패");
+      const chat = await response.json();
+      const ids = chat.characterIds;
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id)) throw new Error("채팅 캐릭터 응답 오류");
+      if (ids.length !== 1) {
+        if (automatic) return false;
+        throw new Error("캐릭터 한 명과의 채팅에서만 저장할 수 있습니다.");
+      }
+      const raw = storage?.sharedGlossaries;
+      if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
+      const shared = normalizeSharedGlossaries(raw);
+      const id = ids[0];
+      const existing = shared.characters[id] ?? "";
+      const next = collectCharacterGlossary(existing, glossary, shared.global);
+      if (next !== existing) {
+        shared.characters[id] = next;
+        const saved = await marinara.storage.patch({ sharedGlossaries: shared });
+        sharedGlossaries = normalizeSharedGlossaries(saved?.sharedGlossaries ?? shared);
+      }
+      return true;
+    });
+    configWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
   function setupSharedGlossaryImport(form) {
     const button = form.querySelector("[data-tpg-import-shared]");
     const dialog = form.querySelector("[data-tpg-shared-dialog]");
+    const save = form.querySelector("[data-tpg-collect-shared]");
+    save?.addEventListener("click", async () => {
+      const chatId = activeChatId;
+      if (!chatId) { setStatus(form, "채팅을 먼저 선택하세요.", "error"); return; }
+      const generation = chatGeneration;
+      save.disabled = true;
+      try {
+        await collectChatGlossary(chatId, form.elements.namedItem("glossary").value, false);
+        if (activeChatId === chatId && chatGeneration === generation) setStatus(form, "캐릭터 단어장을 저장했습니다.", "success");
+      } catch (error) {
+        if (activeChatId === chatId && chatGeneration === generation) setStatus(form, error.message, "error");
+      } finally { save.disabled = false; }
+    });
     const global = form.querySelector("[data-tpg-include-global]");
     const character = form.querySelector("[data-tpg-include-character]");
     form.querySelector("[data-tpg-open-shared]")?.addEventListener("click", () => dialog.showModal());
@@ -1441,7 +1492,7 @@
         </details>
         <div class="tpg-actions"><button type="button" data-tpg-close-shared>취소</button><button type="button" data-tpg-import-shared>불러오기</button></div>
       </dialog>
-      <div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button></div>
+      <div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button><button type="button" data-tpg-collect-shared>저장</button></div>
       <textarea class="tpg-standalone-textarea" name="glossary" rows="3" spellcheck="false" aria-label="단어장" placeholder="마리나라 = Marinara&#10;로어북 = lorebook&#10;누들 = Noodle"></textarea>
       <p class="tpg-help">한 줄에 한 쌍을 입력하세요. 좌우 순서와 관계없이 양방향으로 적용됩니다.</p>
       <label class="tpg-toggle-row">
@@ -1683,6 +1734,8 @@
         outgoingOriginalPrompt: form._originalPrompts.outgoing,
         incomingOriginalPrompt: form._originalPrompts.incoming,
       };
+      const savedChatId = activeChatId;
+      const glossaryChanged = scope.glossary !== currentScope().glossary;
       if (activeChatId) next.chats = { ...next.chats, [activeChatId]: scope };
       else next.defaults = scope;
       for (const [chatId, chatScope] of Object.entries(next.chats)) {
@@ -1691,6 +1744,7 @@
       try {
         await saveConfig(next);
         await saveSplitSettings(splitChange);
+        if (glossaryChanged && savedChatId) await collectChatGlossary(savedChatId, scope.glossary, true);
         setStatus(form, "저장했습니다.", "success");
       } catch (error) {
         setStatus(form, error instanceof Error ? error.message : "설정을 저장하지 못했습니다.", "error");

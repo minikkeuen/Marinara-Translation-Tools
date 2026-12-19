@@ -1183,6 +1183,11 @@
 
   function setupSharedGlossaryImport(form) {
     const button = form.querySelector("[data-tpg-import-shared]");
+    const dialog = form.querySelector("[data-tpg-shared-dialog]");
+    const global = form.querySelector("[data-tpg-include-global]");
+    const character = form.querySelector("[data-tpg-include-character]");
+    form.querySelector("[data-tpg-open-shared]")?.addEventListener("click", () => dialog.showModal());
+    form.querySelector("[data-tpg-close-shared]")?.addEventListener("click", () => dialog.close());
     button.addEventListener("click", async () => {
       const chatId = activeChatId;
       if (!chatId) { setStatus(form, "채팅을 먼저 선택하세요.", "error"); return; }
@@ -1202,7 +1207,8 @@
         }
         if (activeChatId !== chatId || chatGeneration !== generation || !form.isConnected) return;
         const editor = form.elements.namedItem("glossary");
-        const merged = importSharedGlossaries(editor.value, shared, ids);
+        const merged = importSharedGlossaries(editor.value, global?.checked === false ? { ...shared, global: "" } : shared, character?.checked === false ? [] : ids);
+        dialog?.close();
         editor.value = merged.text;
         setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (merged.conflictCount ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");
       } catch (error) {
@@ -1419,17 +1425,23 @@
         <p class="tpg-help">장르·시대·지역·배경에 맞는 어휘와 용어를 선택하기 위한 참고 정보로만 전달합니다.</p>
       </div>
       <h5 class="tpg-section-title">단어장</h5>
-      <details data-tpg-shared>
+      <dialog data-tpg-shared-dialog class="tpg-shared-dialog" aria-label="단어장 불러오기">
+        <h5 class="tpg-section-title">단어장 불러오기</h5>
+        <label class="tpg-toggle-row">전체 공용<input type="checkbox" data-tpg-include-global checked></label>
+        <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
+        <details data-tpg-shared>
         <summary>공용 단어장 관리</summary>
-        <select aria-label="공용 단어장 범위"><option value="">전체 공용</option></select>
-        <button type="button" data-tpg-load-characters>캐릭터별 단어장 선택</button>
+        <select hidden aria-label="공용 단어장 범위"><option value="">전체 공용</option></select>
+        <button hidden type="button" data-tpg-load-characters>캐릭터별 단어장 선택</button>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <div class="tpg-actions"><button type="button" data-tpg-save-shared>공용 단어장 저장</button></div>
         <pre data-tpg-shared-conflict hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
         <span class="tpg-status" role="status" aria-live="polite"></span>
-      </details>
-      <div class="tpg-actions"><button type="button" data-tpg-import-shared>공용 단어장 불러오기</button></div>
+        </details>
+        <div class="tpg-actions"><button type="button" data-tpg-close-shared>취소</button><button type="button" data-tpg-import-shared>불러오기</button></div>
+      </dialog>
+      <div class="tpg-actions"><button type="button" data-tpg-open-shared>불러오기</button></div>
       <textarea class="tpg-standalone-textarea" name="glossary" rows="3" spellcheck="false" aria-label="단어장" placeholder="마리나라 = Marinara&#10;로어북 = lorebook&#10;누들 = Noodle"></textarea>
       <p class="tpg-help">한 줄에 한 쌍을 입력하세요. 좌우 순서와 관계없이 양방향으로 적용됩니다.</p>
       <label class="tpg-toggle-row">
@@ -2097,6 +2109,9 @@
     .tpg-actions-left { min-width: max-content; flex: 1 0 auto; flex-wrap: nowrap; }
     .tpg-upgrade-choice { flex: none; white-space: nowrap; }
     .tpg-upgrade-choice .tpg-help { margin: 0; }
+    .tpg-shared-dialog { width: min(420px, 90vw); max-height: 85vh; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--background); color: var(--foreground); }
+    .tpg-shared-dialog::backdrop { background: rgba(0,0,0,.45); }
+    .tpg-shared-dialog [hidden] { display: none !important; }
     .tpg-actions button, .tpg-cancel, .tpg-save { min-height: 32px; border: 1px solid var(--border); border-radius: 7px; background: var(--secondary); padding: 6px 9px; color: var(--foreground); font: inherit; font-size: .6875rem; font-weight: 650; cursor: pointer; }
     .tpg-actions button { flex: none; white-space: nowrap; }
     .tpg-cancel { justify-self: start; }

@@ -217,11 +217,12 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   editor.value = "Keep = 유지";
   const form = { isConnected: true, querySelector(selector) { return selector === "[data-tpg-import-shared]" ? button : status; }, elements: { namedItem() { return editor; } } };
   api.setupSharedGlossaryImport(form);
-  let resolveFetch, fetches = 0;
-  box.window.fetch = () => { fetches++; return new Promise(resolve => { resolveFetch = resolve; }); };
+  let resolveFetch, fetches = 0, signalFetch;
+  const fetchStarted = new Promise(resolve => { signalFetch = resolve; });
+  box.window.fetch = () => { fetches++; return new Promise(resolve => { resolveFetch = resolve; signalFetch(); }); };
   api.setChat("first");
   const pending = button.handlers.click();
-  await Promise.resolve(); await Promise.resolve();
+  await fetchStarted;
   api.setChat("second");
   resolveFetch({ ok: true, json: async () => ({ characterIds: ["a"] }) });
   await pending;

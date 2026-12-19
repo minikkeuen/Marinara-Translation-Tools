@@ -592,10 +592,9 @@
       const storage = await marinara.storage.get();
       if (storage?.shell?.autoImportSharedGlossaries !== true) return false;
       const current = normalizeStoredConfig(storage?.config ?? storedConfig);
-      if (Object.prototype.hasOwnProperty.call(current.chats, chat.id)) return false;
       const raw = storage.sharedGlossaries;
       if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
-      const scope = current.defaults;
+      const scope = currentScope(current, chat.id);
       const merged = importSharedGlossaries(scope.glossary, normalizeSharedGlossaries(raw), chat.characterIds);
       if (!merged.count) return false;
       const next = normalizeStoredConfig({ ...current, chats: { ...current.chats, [chat.id]: { ...scope, glossary: merged.text } } });

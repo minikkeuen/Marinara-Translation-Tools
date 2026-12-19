@@ -1,5 +1,5 @@
 # Marinara-Translation-Tools
-AI translation presets, per-chat and reusable global/character glossaries (manual import), optional user-provided setting context, optional incoming-first previous-message context, and character voice instructions for Marinara Engine. Optional streaming split translation for official Engine 2.5.3 supports ordinary and merged roleplay and explicit retry of failed chunks. Marker-based model switching is independently configurable for AI response translation.
+AI translation presets, per-chat and reusable global/character glossaries (manual or opt-in automatic import and character collection), optional user-provided setting context, optional incoming-first previous-message context, and character voice instructions for Marinara Engine. Optional streaming split translation for official Engine 2.5.3 supports ordinary and merged roleplay and explicit retry of failed chunks. Marker-based model switching is independently configurable for AI response translation.
 
 Downloads:
 - GitHub Releases

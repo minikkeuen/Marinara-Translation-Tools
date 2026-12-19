@@ -305,10 +305,10 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   assert.equal(writes, beforeGroup);
   await api.collectChatGlossary("group", "Group = 그룹", false, async ids => { assert.equal(ids.join(","), "a,b"); return ["b"]; });
   assert(!store.sharedGlossaries.characters.a.includes("Group = 그룹"));
-  assert.equal(store.sharedGlossaries.characters.b, "Group = 그룹");
+  assert.equal(store.sharedGlossaries.characters.b, "B = 나\nGroup = 그룹");
   await api.collectChatGlossary("group", "Group = 그룹\nDraft = 초안", false, async () => ["a", "b"]);
   assert(store.sharedGlossaries.characters.a.includes("Group = 그룹"));
-  assert.equal(store.sharedGlossaries.characters.b, "Group = 그룹");
+  assert.equal(store.sharedGlossaries.characters.b, "B = 나\nGroup = 그룹");
   assert.equal(writes, beforeGroup + 2);
   await api.collectChatGlossary("group", "Group = 그룹", false, async () => ["a", "b"]);
   assert.equal(writes, beforeGroup + 2);

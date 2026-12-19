@@ -2181,7 +2181,19 @@
     .tpg-actions-left { min-width: max-content; flex: 1 0 auto; flex-wrap: nowrap; }
     .tpg-upgrade-choice { flex: none; white-space: nowrap; }
     .tpg-upgrade-choice .tpg-help { margin: 0; }
-    .tpg-shared-dialog { width: min(420px, 90vw); max-height: 85vh; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--background); color: var(--foreground); }
+    dialog.tpg-shared-dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(420px, calc(100vw - 32px)); max-width: none; height: fit-content; max-height: 85dvh; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 20px; background: var(--background); color: var(--foreground); box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+    dialog.tpg-shared-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+    dialog.tpg-shared-dialog:not([open]) { display: none; }
+    .tpg-shared-dialog > .tpg-section-title { margin: 0 0 4px; font-size: 1rem; line-height: 1.4; }
+    .tpg-shared-dialog > .tpg-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; min-height: 28px; font-size: .875rem; }
+    .tpg-shared-dialog > .tpg-toggle-row input { flex: none; margin: 0; }
+    .tpg-shared-dialog > details { border-top: 1px solid var(--border); padding-top: 12px; }
+    .tpg-shared-dialog > details[open] { display: grid; gap: 8px; }
+    .tpg-shared-dialog > details > summary { cursor: pointer; font-size: .875rem; }
+    .tpg-shared-dialog > details > textarea { box-sizing: border-box; width: 100%; }
+    .tpg-shared-dialog > .tpg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+    .tpg-shared-dialog > .tpg-actions > button { min-height: 36px; padding-inline: 14px; font-size: .8125rem; }
+    .tpg-shared-dialog [data-tpg-import-shared] { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
     .tpg-shared-dialog::backdrop { background: rgba(0,0,0,.45); }
     .tpg-shared-dialog [hidden] { display: none !important; }
     .tpg-actions button, .tpg-cancel, .tpg-save { min-height: 32px; border: 1px solid var(--border); border-radius: 7px; background: var(--secondary); padding: 6px 9px; color: var(--foreground); font: inherit; font-size: .6875rem; font-weight: 650; cursor: pointer; }

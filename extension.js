@@ -1232,28 +1232,34 @@
     return mergeSharedGlossaries(existing, [pairs.map(pair => pair.left + " = " + pair.right).join("\n")]).text;
   }
 
-  function collectChatGlossary(chatId, glossary, automatic) {
+  function collectChatGlossary(chatId, glossary, automatic, chooseTargets) {
     if (!chatId) return Promise.resolve(false);
-    const operation = configWriteQueue.catch(() => undefined).then(async () => {
-      const storage = await marinara.storage.get();
-      if (automatic && storage?.shell?.autoImportSharedGlossaries !== true) return false;
+    const readIds = async () => {
       const response = await window.fetch("/api/chats/" + encodeURIComponent(chatId), { headers: { "X-Marinara-CSRF": "1" } });
       if (!response.ok) throw new Error("채팅 캐릭터 조회 실패");
       const chat = await response.json();
       const ids = chat.characterIds;
       if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id)) throw new Error("채팅 캐릭터 응답 오류");
-      if (ids.length !== 1) {
-        if (automatic) return false;
-        throw new Error("캐릭터 한 명과의 채팅에서만 저장할 수 있습니다.");
+      return [...new Set(ids)];
+    };
+    const enqueue = targets => {
+      const operation = configWriteQueue.catch(() => undefined).then(async () => {
+      const storage = await marinara.storage.get();
+      if (automatic && storage?.shell?.autoImportSharedGlossaries !== true) return false;
+      if (automatic) {
+        targets = await readIds();
+        if (targets.length !== 1) return false;
       }
       const raw = storage?.sharedGlossaries;
       if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("지원하지 않는 공용 단어장 버전입니다.");
       const shared = normalizeSharedGlossaries(raw);
-      const id = ids[0];
-      const existing = shared.characters[id] ?? "";
-      const next = collectCharacterGlossary(existing, glossary, shared.global);
-      if (next !== existing) {
-        shared.characters[id] = next;
+      let changed = false;
+      for (const id of new Set(targets)) {
+        const existing = shared.characters[id] ?? "";
+        const next = collectCharacterGlossary(existing, glossary, shared.global);
+        if (next !== existing) { shared.characters[id] = next; changed = true; }
+      }
+      if (changed) {
         const saved = await marinara.storage.patch({ sharedGlossaries: shared });
         sharedGlossaries = normalizeSharedGlossaries(saved?.sharedGlossaries ?? shared);
       }
@@ -1261,6 +1267,59 @@
     });
     configWriteQueue = operation.then(() => undefined, () => undefined);
     return operation;
+    };
+    if (automatic) return enqueue([]);
+    return readIds().then(async ids => {
+      if (!ids.length) throw new Error("저장할 캐릭터가 없습니다.");
+      const targets = ids.length === 1 ? ids : await chooseTargets?.(ids);
+      if (!targets?.length) return false;
+      if (targets.some(id => !ids.includes(id))) throw new Error("채팅에 없는 캐릭터입니다.");
+      return enqueue(targets);
+    });
+  }
+
+  async function chooseGlossaryTargets(ids) {
+    const response = await window.fetch("/api/characters/summaries", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Marinara-CSRF": "1" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!response.ok) throw new Error("캐릭터 이름 조회 실패");
+    const characters = await response.json();
+    if (!Array.isArray(characters)) throw new Error("캐릭터 응답 오류");
+    const dialog = document.createElement("dialog");
+    dialog.className = "tpg-shared-dialog";
+    dialog.setAttribute("aria-label", "캐릭터 단어장에 저장");
+    const heading = document.createElement("h5");
+    heading.textContent = "캐릭터 단어장에 저장";
+    dialog.append(heading);
+    const controls = ids.map(id => {
+      const label = document.createElement("label");
+      label.className = "tpg-toggle-row";
+      label.append(document.createTextNode(characters.find(c => c.id === id)?.name || id));
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      label.append(input);
+      dialog.append(label);
+      return input;
+    });
+    const actions = document.createElement("div");
+    actions.className = "tpg-actions";
+    const cancel = document.createElement("button"), save = document.createElement("button");
+    cancel.type = save.type = "button";
+    cancel.textContent = "취소";
+    save.textContent = "저장";
+    save.disabled = true;
+    for (const input of controls) input.addEventListener("change", () => { save.disabled = !controls.some(c => c.checked); });
+    actions.append(cancel, save);
+    dialog.append(actions);
+    document.body.append(dialog);
+    return new Promise(resolve => {
+      let selected = [];
+      cancel.addEventListener("click", () => dialog.close());
+      save.addEventListener("click", () => { selected = ids.filter((_, i) => controls[i].checked); dialog.close(); });
+      dialog.addEventListener("close", () => { dialog.remove(); resolve(selected); }, { once: true });
+      dialog.showModal();
+    });
   }
 
   function setupSharedGlossaryImport(form) {
@@ -1294,8 +1353,11 @@
       const generation = chatGeneration;
       save.disabled = true;
       try {
-        await collectChatGlossary(chatId, form.elements.namedItem("glossary").value, false);
-        if (activeChatId === chatId && chatGeneration === generation) setStatus(form, "캐릭터 단어장을 저장했습니다.", "success");
+        const saved = await collectChatGlossary(chatId, form.elements.namedItem("glossary").value, false, async ids => {
+          const selected = await chooseGlossaryTargets(ids);
+          return activeChatId === chatId && chatGeneration === generation && form.isConnected ? selected : [];
+        });
+        if (saved && activeChatId === chatId && chatGeneration === generation) setStatus(form, "캐릭터 단어장을 저장했습니다.", "success");
       } catch (error) {
         if (activeChatId === chatId && chatGeneration === generation) setStatus(form, error.message, "error");
       } finally { save.disabled = false; }

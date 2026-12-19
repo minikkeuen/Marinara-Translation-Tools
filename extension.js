@@ -1497,9 +1497,8 @@
         <label class="tpg-toggle-row">전체 공용<input type="checkbox" data-tpg-include-global checked></label>
         <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
         <div data-tpg-shared class="tpg-shared-editor">
-        <div class="tpg-shared-editor-heading"><h5 class="tpg-section-title">공용 단어장 관리</h5><div class="tpg-actions"><button type="button" data-tpg-save-shared>저장</button></div></div>
+        <div class="tpg-shared-editor-heading"><div class="tpg-shared-editor-label"><h5 class="tpg-section-title">공용 단어장 관리</h5><span class="tpg-help">한 줄에 한 쌍씩 입력하세요.</span></div><div class="tpg-actions"><button type="button" data-tpg-save-shared>저장</button></div></div>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
-        <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <pre data-tpg-shared-conflict hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
         <span class="tpg-status" role="status" aria-live="polite"></span>
         </div>
@@ -2189,7 +2188,9 @@
     .tpg-shared-dialog > .tpg-shared-editor { border-top: 1px solid var(--border); padding-top: 12px; }
     .tpg-shared-dialog > .tpg-shared-editor { display: grid; gap: 8px; }
     .tpg-shared-dialog .tpg-shared-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .tpg-shared-dialog .tpg-shared-editor-heading > h5 { margin: 0; font-size: .875rem; }
+    .tpg-shared-dialog .tpg-shared-editor-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+    .tpg-shared-dialog .tpg-shared-editor-label > h5 { margin: 0; font-size: .875rem; }
+    .tpg-shared-dialog .tpg-shared-editor-label > .tpg-help { margin: 0; }
     .tpg-shared-dialog > .tpg-shared-editor > textarea { box-sizing: border-box; width: 100%; }
     .tpg-shared-dialog > .tpg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
     .tpg-shared-dialog > .tpg-actions > button { min-height: 36px; padding-inline: 14px; font-size: .8125rem; }

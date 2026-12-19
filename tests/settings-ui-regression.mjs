@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries,
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -195,3 +195,53 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   assert(formMarkup.includes("data-tpg-import-shared"));
   assert(source.includes('panel.querySelector("[data-tpg-save-shared]")'));
 }
+
+// Exercise real async handlers with isolated storage and DOM controls.
+{
+  let store = { config: { untouched: true }, sharedGlossaries: { schemaVersion: 1, global: "old", characters: { a: "A = 가" } } };
+  let fail = true;
+  box.marinara.storage.get = async () => store;
+  box.marinara.storage.patch = async patch => {
+    if (fail) { fail = false; throw new Error("write failed"); }
+    store = { ...store, ...patch }; return store;
+  };
+  await assert.rejects(api.saveSharedGlossary(null, "new"), /write failed/);
+  assert.equal(store.sharedGlossaries.global, "old");
+  await Promise.all([api.saveSharedGlossary(null, "G = 지"), api.saveSharedGlossary("b", "B = 나")]);
+  assert.equal(store.sharedGlossaries.global, "G = 지");
+  assert.equal(store.sharedGlossaries.characters.a, "A = 가");
+  assert.equal(store.sharedGlossaries.characters.b, "B = 나");
+  assert.equal(store.config.untouched, true);
+  const control = () => ({ value: "", disabled: false, textContent: "", dataset: {}, handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; } });
+  const button = control(), editor = control(), status = control();
+  editor.value = "Keep = 유지";
+  const form = { isConnected: true, querySelector(selector) { return selector === "[data-tpg-import-shared]" ? button : status; }, elements: { namedItem() { return editor; } } };
+  api.setupSharedGlossaryImport(form);
+  let resolveFetch, fetches = 0;
+  box.window.fetch = () => { fetches++; return new Promise(resolve => { resolveFetch = resolve; }); };
+  api.setChat("first");
+  const pending = button.handlers.click();
+  await Promise.resolve(); await Promise.resolve();
+  api.setChat("second");
+  resolveFetch({ ok: true, json: async () => ({ characterIds: ["a"] }) });
+  await pending;
+  assert.equal(editor.value, "Keep = 유지");
+  assert.equal(button.disabled, false);
+  api.setChat(null);
+  await button.handlers.click();
+  assert.equal(fetches, 1);
+  box.window.fetch = async () => ({ ok: true, json: async () => ({ characterIds: ["a"] }) });
+  api.setChat("second");
+  await button.handlers.click();
+  assert.equal(editor.value, "Keep = 유지\nA = 가\nG = 지");
+  assert.equal(button.disabled, false);
+  const scope = control(), sharedEditor = control(), save = control(), load = control(), sharedStatus = control();
+  const panel = { querySelector(selector) { return ({ select: scope, textarea: sharedEditor, "[data-tpg-save-shared]": save, "[data-tpg-load-characters]": load, "[role=status]": sharedStatus })[selector]; } };
+  api.setupSharedGlossaryEditor({ querySelector() { return panel; } });
+  sharedEditor.value = "Edited = 수정";
+  await save.handlers.click();
+  assert.equal(store.sharedGlossaries.global, "Edited = 수정");
+  assert.equal(store.sharedGlossaries.characters.a, "A = 가");
+  assert.equal(save.disabled, false);
+}
+console.log("Shared glossary storage recovery, import race and save handler checks passed.");

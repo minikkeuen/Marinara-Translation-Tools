@@ -201,6 +201,7 @@
   let storedConfig = null;
   let sharedGlossaries = null;
   let autoImportSharedGlossaries = false;
+  const pendingGlossaryCollections = new Set();
   let configWriteQueue = Promise.resolve();
   let presetDeletionPending = false;
   let activeChatId = readActiveChatId();
@@ -605,7 +606,7 @@
   async function routedFetch(input, init, context) {
     const method = requestMethod(input, init);
     const pathname = requestPathname(input);
-    if (pathname === "/api/chats" && method === "POST") {
+    if (pathname === "/api/chats" && method === "POST" && new URL(requestUrl(input), window.location.href).origin === new URL(window.location.href).origin) {
       const response = await originalFetch.call(window, input, init);
       if (response.ok) {
         try {
@@ -618,6 +619,7 @@
           }
         } catch (error) {
           marinara.log.warn("신규 채팅 단어장 불러오기 실패", error);
+          showTranslationLimitError("채팅은 생성됐지만 단어장을 불러오지 못했습니다. 채팅 설정에서 직접 불러와 주세요.");
         }
       }
       return response;
@@ -1329,82 +1331,27 @@
 
   function setupSharedGlossaryEditor(form) {
     const panel = form.querySelector("[data-tpg-shared]");
-    const scope = panel.querySelector("select");
     const editor = panel.querySelector("textarea");
     const save = panel.querySelector("[data-tpg-save-shared]");
     const conflict = panel.querySelector("[data-tpg-shared-conflict]");
     const status = panel.querySelector("[role=status]");
-    let loaded = false;
-    let busy = false;
-    let selected = "";
-    let baseline = "";
-    let draftBase = "";
-    const draftBases = new Map();
-    const drafts = new Map();
-    function remember() {
-      if (editor.value !== baseline) { drafts.set(selected, editor.value); draftBases.set(selected, draftBase); }
-      else { drafts.delete(selected); draftBases.delete(selected); }
-    }
+    let baseline = sharedGlossaries?.global ?? "";
+    let draftBase = baseline;
+    editor.value = baseline;
     function show() {
-      selected = scope.value;
-      baseline = selected ? sharedGlossaries?.characters[selected] ?? "" : sharedGlossaries?.global ?? "";
-      editor.value = drafts.get(selected) ?? baseline;
-      draftBase = draftBases.get(selected) ?? baseline;
+      baseline = sharedGlossaries?.global ?? "";
+      editor.value = baseline;
+      draftBase = baseline;
       if (conflict) { conflict.hidden = true; conflict.textContent = ""; }
     }
-    show();
     form._refreshSharedGlossary = () => {
-      remember();
-      show();
+      if (editor.value === baseline) show();
     };
-    scope.addEventListener("change", () => { remember(); show(); });
-    const load = panel.querySelector("[data-tpg-load-characters]");
-    load.addEventListener("click", async () => {
-      if (loaded || busy) return;
-      load.disabled = true;
-      busy = true;
-      status.textContent = "캐릭터 목록을 불러오는 중…";
-      try {
-        const rows = [];
-        const seen = new Set();
-        let offset = 0;
-        for (let count = 0; count < 10000; count++) {
-          const response = await window.fetch("/api/characters" + (offset ? "?offset=" + offset : ""), { headers: { "X-Marinara-CSRF": "1" } });
-          if (!response.ok) throw new Error("캐릭터 목록 조회 실패");
-          const page = await response.json();
-          const legacy = offset === 0 && Array.isArray(page);
-          const items = legacy ? page : page?.items;
-          if (!Array.isArray(items) || (!legacy && (!Number.isSafeInteger(page.limit) || page.limit < 1 || items.length > page.limit || page.offset !== offset || typeof page.hasMore !== "boolean" || (!items.length && (page.hasMore || offset > 0))))) throw new Error("캐릭터 목록 응답 오류");
-          for (const item of items) {
-            if (typeof item?.id !== "string" || !item.id.trim() || seen.has(item.id)) throw new Error("캐릭터 ID 오류");
-            seen.add(item.id);
-            rows.push(item);
-          }
-          if (legacy || !page.hasMore) break;
-          offset += items.length;
-          if (count === 9999) throw new Error("캐릭터 목록 한도 초과");
-        }
-        for (const item of rows) {
-          const data = typeof item.data === "string" ? parseMessageExtra(item.data) : item.data;
-          const option = document.createElement("option");
-          option.value = item.id;
-          option.textContent = typeof data?.name === "string" && data.name.trim() ? data.name : item.id;
-          scope.append(option);
-        }
-        loaded = true;
-        status.textContent = "";
-      } catch (error) {
-        status.textContent = error instanceof Error ? error.message : "캐릭터 목록 조회 실패";
-      } finally { busy = false; load.disabled = loaded; }
-    });
     save.addEventListener("click", async () => {
-      const id = selected;
       const value = editor.value;
-      save.disabled = scope.disabled = editor.disabled = true;
+      save.disabled = editor.disabled = true;
       try {
-        await saveSharedGlossary(id || null, value, draftBase);
-        drafts.delete(id);
-        draftBases.delete(id);
+        await saveSharedGlossary(null, value, draftBase);
         show();
         for (const other of forms) {
           if (other !== form && other.isConnected) other._refreshSharedGlossary?.();
@@ -1416,9 +1363,8 @@
           conflict.hidden = false;
           conflict.textContent = "현재 저장된 단어장:\n" + (error.currentGlossary || "(비어 있음)") + "\n위 편집 내용은 유지됩니다. 최신 내용과 비교하여 수정한 뒤 저장하세요.";
           draftBase = error.currentGlossary;
-          draftBases.set(id, draftBase);
         }
-      } finally { save.disabled = scope.disabled = editor.disabled = false; }
+      } finally { save.disabled = editor.disabled = false; }
     });
   }
 
@@ -1542,8 +1488,6 @@
         <label class="tpg-toggle-row">현재 캐릭터<input type="checkbox" data-tpg-include-character checked></label>
         <details data-tpg-shared>
         <summary>공용 단어장 관리</summary>
-        <select hidden aria-label="공용 단어장 범위"><option value="">전체 공용</option></select>
-        <button hidden type="button" data-tpg-load-characters>캐릭터별 단어장 선택</button>
         <textarea class="tpg-standalone-textarea" rows="3" spellcheck="false" aria-label="공용 단어장" placeholder="원문 = 번역어"></textarea>
         <p class="tpg-help">한 줄에 한 쌍씩 입력하세요. 현재 채팅에는 아직 자동 적용되지 않습니다.</p>
         <div class="tpg-actions"><button type="button" data-tpg-save-shared>공용 단어장 저장</button></div>
@@ -1803,8 +1747,12 @@
       }
       try {
         await saveConfig(next);
+        if (glossaryChanged && savedChatId) pendingGlossaryCollections.add(savedChatId);
         await saveSplitSettings(splitChange);
-        if (glossaryChanged && savedChatId) await collectChatGlossary(savedChatId, scope.glossary, true);
+        if (savedChatId && pendingGlossaryCollections.has(savedChatId)) {
+          await collectChatGlossary(savedChatId, scope.glossary, true);
+          pendingGlossaryCollections.delete(savedChatId);
+        }
         setStatus(form, "저장했습니다.", "success");
       } catch (error) {
         setStatus(form, error instanceof Error ? error.message : "설정을 저장하지 못했습니다.", "error");

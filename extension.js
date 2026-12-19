@@ -203,6 +203,7 @@
   let configWriteQueue = Promise.resolve();
   let presetDeletionPending = false;
   let activeChatId = readActiveChatId();
+  let chatGeneration = 0;
   let injectQueued = false;
   let translationLimitNotice = null;
 
@@ -334,12 +335,14 @@
     return { schemaVersion: 1, global: typeof source.global === "string" ? source.global : "", characters };
   }
 
-  function saveSharedGlossary(characterId, glossary) {
+  function saveSharedGlossary(characterId, glossary, expected) {
     const operation = configWriteQueue.catch(() => undefined).then(async () => {
       const storage = await marinara.storage.get();
       const raw = storage?.sharedGlossaries;
       if (raw?.schemaVersion != null && raw.schemaVersion !== 1) throw new Error("Unsupported shared glossary version");
       const next = normalizeSharedGlossaries(raw);
+      const current = characterId === null ? next.global : next.characters[characterId] ?? "";
+      if (expected !== undefined && current !== expected && current !== glossary) throw new Error("다른 편집창에서 단어장이 변경되었습니다. 변경 내용을 확인한 뒤 다시 저장하세요.");
       if (characterId === null) next.global = glossary;
       else if (typeof characterId === "string" && characterId) {
         if (glossary) next.characters[characterId] = glossary;
@@ -1166,10 +1169,11 @@
     const conflicts = new Set([...partners].filter(([, values]) => values.size > 1).map(([key]) => key));
     const blocked = new Set(conflicts);
     for (const key of conflicts) for (const partner of partners.get(key)) blocked.add(partner);
-    const safeSources = [...sources, shared.global].map(source => parseGlossary(source)
+    const safeSources = sources.map(source => parseGlossary(source)
       .filter(pair => !blocked.has(pair.left) && !blocked.has(pair.right))
       .map(pair => pair.left + " = " + pair.right).join("\n"));
-    return { ...mergeSharedGlossaries(existing, safeSources), conflictCount: conflicts.size };
+    const safeGlobal = parseGlossary(shared.global).filter(pair => !conflicts.has(pair.left) && !conflicts.has(pair.right)).map(pair => pair.left + " = " + pair.right).join("\n");
+    return { ...mergeSharedGlossaries(existing, [...safeSources, safeGlobal]), conflictCount: conflicts.size };
   }
 
   function setupSharedGlossaryImport(form) {
@@ -1177,6 +1181,7 @@
     button.addEventListener("click", async () => {
       const chatId = activeChatId;
       if (!chatId) { setStatus(form, "채팅을 먼저 선택하세요.", "error"); return; }
+      const generation = chatGeneration;
       button.disabled = true;
       try {
         const storage = await marinara.storage.get();
@@ -1190,13 +1195,13 @@
           ids = chat.characterIds;
           if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id)) throw new Error("채팅 캐릭터 응답 오류");
         }
-        if (activeChatId !== chatId || !form.isConnected) return;
+        if (activeChatId !== chatId || chatGeneration !== generation || !form.isConnected) return;
         const editor = form.elements.namedItem("glossary");
         const merged = importSharedGlossaries(editor.value, shared, ids);
         editor.value = merged.text;
         setStatus(form, merged.count + "개 단어를 불러왔습니다. 저장하면 적용됩니다." + (merged.conflictCount ? " 충돌하는 캐릭터 단어는 제외했습니다." : ""), "info");
       } catch (error) {
-        if (activeChatId === chatId && form.isConnected) setStatus(form, error instanceof Error ? error.message : "공용 단어장 불러오기 실패", "error");
+        if (activeChatId === chatId && chatGeneration === generation && form.isConnected) setStatus(form, error instanceof Error ? error.message : "공용 단어장 불러오기 실패", "error");
       } finally { button.disabled = false; }
     });
   }
@@ -1211,15 +1216,18 @@
     let busy = false;
     let selected = "";
     let baseline = "";
+    let draftBase = "";
+    const draftBases = new Map();
     const drafts = new Map();
     function remember() {
-      if (editor.value !== baseline) drafts.set(selected, editor.value);
-      else drafts.delete(selected);
+      if (editor.value !== baseline) { drafts.set(selected, editor.value); draftBases.set(selected, draftBase); }
+      else { drafts.delete(selected); draftBases.delete(selected); }
     }
     function show() {
       selected = scope.value;
       baseline = selected ? sharedGlossaries?.characters[selected] ?? "" : sharedGlossaries?.global ?? "";
       editor.value = drafts.get(selected) ?? baseline;
+      draftBase = draftBases.get(selected) ?? baseline;
     }
     show();
     form._refreshSharedGlossary = () => {
@@ -1271,8 +1279,9 @@
       const value = editor.value;
       save.disabled = scope.disabled = editor.disabled = true;
       try {
-        await saveSharedGlossary(id || null, value);
+        await saveSharedGlossary(id || null, value, draftBase);
         drafts.delete(id);
+        draftBases.delete(id);
         show();
         for (const other of forms) {
           if (other !== form && other.isConnected) other._refreshSharedGlossary?.();
@@ -2127,6 +2136,7 @@
     const nextChatId = readActiveChatId();
     if (nextChatId === activeChatId) return;
     activeChatId = nextChatId;
+    chatGeneration++;
     clearSplitPreview();
     resetPartialChat(nextChatId);
     if (splitPreviews.has(activeChatId) || partialRows.size) queueSplitPreview();

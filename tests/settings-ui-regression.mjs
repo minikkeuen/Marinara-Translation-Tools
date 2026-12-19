@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { activeChatId = id; },
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -190,6 +190,8 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   assert.equal(api.importSharedGlossaries("", shared, ["a", "a"]).count, 3);
   assert.equal(api.importSharedGlossaries("raw invalid line\n", api.normalizeSharedGlossaries(null), []).text, "raw invalid line\n");
   assert.equal(shared.characters.a, "Patron = 후원인\nBond = 본딩");
+  const related = api.normalizeSharedGlossaries({global: "Other = 본딩", characters: {a: "Bond = 본딩", b: "Bond = 결속"}});
+  assert.equal(api.importSharedGlossaries("", related, ["a", "b"]).text, "Other = 본딩");
   assert(formMarkup.includes("data-tpg-save-shared"));
   assert(formMarkup.includes("data-tpg-load-characters"));
   assert(formMarkup.includes("data-tpg-import-shared"));
@@ -212,6 +214,8 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   assert.equal(store.sharedGlossaries.characters.a, "A = 가");
   assert.equal(store.sharedGlossaries.characters.b, "B = 나");
   assert.equal(store.config.untouched, true);
+  await assert.rejects(api.saveSharedGlossary(null, "stale", "old"), /변경되었습니다/);
+  assert.equal(store.sharedGlossaries.global, "G = 지");
   const control = () => ({ value: "", disabled: false, textContent: "", dataset: {}, handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; } });
   const button = control(), editor = control(), status = control();
   editor.value = "Keep = 유지";
@@ -224,6 +228,7 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   const pending = button.handlers.click();
   await fetchStarted;
   api.setChat("second");
+  api.setChat("first");
   resolveFetch({ ok: true, json: async () => ({ characterIds: ["a"] }) });
   await pending;
   assert.equal(editor.value, "Keep = 유지");

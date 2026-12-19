@@ -312,12 +312,15 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   assert.equal(writes, beforeGroup + 2);
   await api.collectChatGlossary("group", "Group = 그룹", false, async () => ["a", "b"]);
   assert.equal(writes, beforeGroup + 2);
-  store = { ...store, config: api.normalizeStoredConfig({ defaults: { glossary: "Default = 기본" }, chats: { existing: { glossary: "Keep = 유지" } } }), shell: { autoImportSharedGlossaries: false } };
+  store = { ...store, config: api.normalizeStoredConfig({ defaults: { glossary: "Default = 기본" }, chats: { existing: { glossary: "Keep = 유지", freeContext: "keep" } } }), shell: { autoImportSharedGlossaries: false } };
   assert.equal(await api.initializeCreatedChatGlossary({ id: "off", characterIds: ["a"] }), false);
   assert.equal(store.config.chats.off, undefined);
   store = { ...store, shell: { autoImportSharedGlossaries: true } };
+  assert.equal(await api.initializeCreatedChatGlossary({ id: "existing", characterIds: ["a"] }), true);
+  assert(store.config.chats.existing.glossary.includes("Keep = 유지"));
+  assert(store.config.chats.existing.glossary.includes("A = 가"));
+  assert.equal(store.config.chats.existing.freeContext, "keep");
   assert.equal(await api.initializeCreatedChatGlossary({ id: "existing", characterIds: ["a"] }), false);
-  assert.equal(store.config.chats.existing.glossary, "Keep = 유지");
   assert.equal(await api.initializeCreatedChatGlossary({ id: "new", characterIds: ["a"] }), true);
   assert(store.config.chats.new.glossary.includes("Default = 기본"));
   assert(store.config.chats.new.glossary.includes("A = 가"));

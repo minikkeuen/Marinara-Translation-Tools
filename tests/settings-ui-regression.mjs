@@ -193,7 +193,7 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   const related = api.normalizeSharedGlossaries({global: "Other = 본딩", characters: {a: "Bond = 본딩", b: "Bond = 결속"}});
   assert.equal(api.importSharedGlossaries("", related, ["a", "b"]).text, "Other = 본딩");
   assert(formMarkup.includes("data-tpg-save-shared"));
-  assert(formMarkup.includes("data-tpg-load-characters"));
+  assert(!formMarkup.includes("data-tpg-load-characters"));
   assert(formMarkup.includes("data-tpg-import-shared"));
   assert(source.includes('panel.querySelector("[data-tpg-save-shared]")'));
 }
@@ -241,8 +241,8 @@ console.log("2.4 and 2.5 docked/detached UI injection, reopen, deduplication, na
   await button.handlers.click();
   assert.equal(editor.value, "Keep = 유지\nA = 가\nG = 지");
   assert.equal(button.disabled, false);
-  const scope = control(), sharedEditor = control(), save = control(), load = control(), sharedStatus = control(), conflict = control();
-  const panel = { querySelector(selector) { return ({ select: scope, textarea: sharedEditor, "[data-tpg-save-shared]": save, "[data-tpg-load-characters]": load, "[role=status]": sharedStatus, "[data-tpg-shared-conflict]": conflict })[selector]; } };
+  const sharedEditor = control(), save = control(), sharedStatus = control(), conflict = control();
+  const panel = { querySelector(selector) { return ({ textarea: sharedEditor, "[data-tpg-save-shared]": save, "[role=status]": sharedStatus, "[data-tpg-shared-conflict]": conflict })[selector]; } };
   api.setupSharedGlossaryEditor({ querySelector() { return panel; } });
   sharedEditor.value = "Edited = 수정";
   await save.handlers.click();

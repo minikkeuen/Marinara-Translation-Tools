@@ -208,6 +208,7 @@
   let chatGeneration = 0;
   let injectQueued = false;
   let translationLimitNotice = null;
+  let branchCopyNotice = null;
 
   class TranslationLimitError extends Error {
     constructor(field, length, limit) {
@@ -606,20 +607,57 @@
     return operation;
   }
 
+  function sameStoredValue(left, right) {
+    if (left === right) return true;
+    if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length &&
+      keys.every((key) => Object.hasOwn(right, key) && sameStoredValue(left[key], right[key]));
+  }
+
   // 분기는 새 채팅 ID를 받으므로, 채팅별 번역 설정이 있으면 새 ID에도 둔다.
+  // 저장 큐는 이 탭의 쓰기만 줄 세운다. 다른 탭·클라이언트의 동시 저장은 막지 못한다.
   function copyBranchScope(fromId, toId) {
     const operation = configWriteQueue.catch(() => undefined).then(async () => {
       const storage = await marinara.storage.get();
       const current = normalizeStoredConfig(storage?.config ?? storedConfig);
       if (!Object.hasOwn(current.chats, fromId) || Object.hasOwn(current.chats, toId)) return false;
       const next = normalizeStoredConfig({ ...current, chats: { ...current.chats, [toId]: { ...current.chats[fromId] } } });
-      const saved = await marinara.storage.patch({ config: next });
-      storedConfig = normalizeStoredConfig(saved?.config ?? next);
-      if (!Object.hasOwn(storedConfig.chats, toId)) throw new Error("분기 번역 설정이 저장되지 않았습니다.");
+      await marinara.storage.patch({ config: next });
+      storedConfig = next;
+      // PATCH 응답이 아니라 다시 읽은 값으로, 새 분기 설정 전체와 기존 채팅 설정을 확인한다.
+      const reread = (await marinara.storage.get())?.config;
+      storedConfig = normalizeStoredConfig(reread ?? {});
+      if (!Object.entries(next.chats).every(([chatId, scope]) => sameStoredValue(reread?.chats?.[chatId], scope)))
+        throw new Error("저장한 분기 번역 설정이 다시 읽은 값과 다릅니다.");
       return true;
     });
     configWriteQueue = operation.then(() => undefined, () => undefined);
     return operation;
+  }
+
+  // 분기 직후에는 화면이 바뀌고 다른 번역 오류가 뜰 수 있어, 닫기를 누를 때까지 따로 남긴다.
+  function showBranchCopyFailure() {
+    branchCopyNotice?.remove();
+    const notice = document.createElement("div");
+    notice.className = "tpg-limit-notice tpg-branch-notice";
+    notice.setAttribute("role", "alert");
+    const text = document.createElement("span");
+    text.textContent = "분기는 만들었지만 번역 설정 복사를 확인하지 못했습니다. 새 분기의 채팅 설정을 확인해 주세요.";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "닫기";
+    close.addEventListener("click", () => {
+      notice.remove();
+      if (branchCopyNotice === notice) branchCopyNotice = null;
+    });
+    notice.append(text, close);
+    branchCopyNotice = notice;
+    keepBranchCopyNotice();
+  }
+
+  function keepBranchCopyNotice() {
+    if (branchCopyNotice && !branchCopyNotice.isConnected) document.body?.append(branchCopyNotice);
   }
 
   const pendingNewGlossaries = new Map();
@@ -669,7 +707,7 @@
           if (typeof chat?.id === "string" && chat.id) await copyBranchScope(decodeURIComponent(branchSource[1]), chat.id);
         } catch (error) {
           marinara.log.warn("분기 번역 설정 복사 실패", error);
-          showTranslationLimitError("분기는 만들었지만 번역 설정을 복사하지 못했습니다. 새 분기의 채팅 설정을 확인해 주세요.");
+          try { showBranchCopyFailure(); } catch { /* 안내를 못 띄워도 분기는 성공이다. */ }
         }
       }
       return response;
@@ -2269,6 +2307,7 @@
     [${PANEL_ATTRIBUTE}] { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
     .tpg-form { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; gap: 10px; color: var(--foreground); font-family: inherit; }
     .tpg-limit-notice { position: fixed; right: 16px; bottom: 16px; z-index: 10000; display: flex; align-items: start; gap: 12px; max-width: min(440px, calc(100vw - 32px)); border: 1px solid var(--destructive); border-radius: 9px; background: var(--background); padding: 12px; color: var(--foreground); font: inherit; font-size: .75rem; line-height: 1.5; box-shadow: 0 4px 16px #0003; }
+    .tpg-branch-notice { top: 16px; bottom: auto; }
     .tpg-limit-notice button { flex: none; border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); padding: 4px 8px; color: var(--foreground); font: inherit; cursor: pointer; }
     .tpg-section-title { margin: 6px 0 -2px; color: var(--foreground); font-size: .75rem; font-weight: 700; line-height: 1.35; }
     .tpg-preset-editor { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in oklch, var(--secondary) 62%, transparent); padding: 10px; }
@@ -2393,6 +2432,7 @@
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded", "aria-busy", "data-message-id"] });
 
   const chatPoll = marinara.setInterval(() => {
+    keepBranchCopyNotice();
     const nextChatId = readActiveChatId();
     if (nextChatId === activeChatId) return;
     activeChatId = nextChatId;
@@ -2419,6 +2459,8 @@
     document.querySelectorAll(`[${PANEL_ATTRIBUTE}]`).forEach((panel) => panel.remove());
     forms.clear();
     translationLimitNotice?.remove();
+    branchCopyNotice?.remove();
+    branchCopyNotice = null;
     return restoration;
   });
 

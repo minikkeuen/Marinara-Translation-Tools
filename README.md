@@ -9,3 +9,5 @@ Illustrated user guide (Korean): [Open the guide](https://minikkeuen.github.io/M
 Usage and structure: [README-KO.md](README-KO.md)
 
 Release history: [CHANGELOG.md](CHANGELOG.md)
+
+Branching a chat in the Marinara UI copies its per-chat extension settings to the new branch. The extension store has no conditional write: saves are queued within one tab only, so a simultaneous save from another tab or client can be lost.

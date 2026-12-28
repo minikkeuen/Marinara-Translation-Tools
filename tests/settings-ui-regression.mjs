@@ -64,7 +64,7 @@ const box = {
 };
 vm.runInNewContext(source.replace(marker, `
   globalThis.api = { routedFetch, injectPanels, nativePromptTextareas, applyPreset,
-    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, initializeCreatedChatGlossary, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
+    composeIncomingPrompt, normalizeStoredConfig, saveConfig, normalizeSharedGlossaries, importSharedGlossaries, collectCharacterGlossary, collectChatGlossary, initializeCreatedChatGlossary, showTranslationLimitError, keepBranchCopyNotice, saveSharedGlossary, setupSharedGlossaryImport, setupSharedGlossaryEditor, setChat(id) { if (activeChatId !== id) chatGeneration++; activeChatId = id; },
     set(value) { storedConfig = normalizeStoredConfig(value); },
     stubRendering() { createForm = makeForm; syncIncomingVoiceToNative = voiceSync; },
   }; return;
@@ -386,3 +386,103 @@ console.log("Shared glossary storage recovery, import race and save handler chec
 
 }
 console.log("Native empty-chat glossary request lifecycle checks passed.");
+
+// Branching copies the source chat's saved scope to the new chat ID.
+{
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  let store, writes, requests = 0, ok = true, payload;
+  // apply: what the server really stores. reply: what PATCH answers.
+  let apply, reply;
+  const reset = () => {
+    store = { config: clone(api.normalizeStoredConfig({ chats: { source: { glossary: "A = 가", freeContext: "keep", freeContextEnabled: true }, taken: { glossary: "T = 티" } } })) };
+    writes = 0;
+    apply = (patch) => { store = { ...store, ...clone(patch) }; };
+    reply = () => store;
+    ok = true;
+  };
+  box.marinara.storage.get = async () => clone(store);
+  box.marinara.storage.patch = async (patch) => { writes++; apply(patch); return reply(); };
+  box.marinara.log = { warn() {} };
+  box.transport = async () => { requests++; return { ok, clone: () => ({ json: async () => payload }) }; };
+
+  const realCreate = document.createElement, realBody = document.body;
+  const shown = [];
+  const body = { append(node) { node.isConnected = true; shown.push(node); } };
+  document.createElement = () => {
+    const node = {
+      children: [], attributes: {}, listeners: {}, isConnected: false,
+      setAttribute(key, value) { this.attributes[key] = value; },
+      append(...children) { this.children.push(...children); },
+      addEventListener(type, listener) { this.listeners[type] = listener; },
+      remove() { this.isConnected = false; },
+    };
+    return node;
+  };
+  document.body = body;
+  const branchNotices = () => shown.filter((node) => node.className?.includes("tpg-branch-notice") && node.isConnected);
+  const clearNotices = () => { for (const node of branchNotices()) node.children[1].listeners.click(); };
+  const branch = async (from, to) => {
+    payload = { id: to };
+    const response = await api.routedFetch(`/api/chats/${from}/branch`, { method: "POST", body: "{}" });
+    assert.equal(response.ok, ok, "a failed copy never turns a created branch into a failure");
+  };
+
+  reset();
+  await branch("source", "copy");
+  assert.deepEqual(store.config.chats.copy, store.config.chats.source);
+  assert.equal(store.config.chats.taken.glossary, "T = 티");
+  await branch("source", "copy");
+  await branch("source", "taken");
+  await branch("unset", "plain");
+  ok = false;
+  await branch("source", "failed");
+  assert.equal(writes, 1);
+  assert.equal(store.config.chats.plain, undefined);
+  assert.equal(store.config.chats.failed, undefined);
+  assert.equal(branchNotices().length, 0);
+
+  // A partial or stale PATCH answer is ignored when the stored state is right.
+  for (const answer of [() => ({}), () => ({ config: { chats: {} } })]) {
+    reset();
+    reply = answer;
+    await branch("source", "copy");
+    assert.equal(store.config.chats.copy.freeContext, "keep");
+    assert.equal(branchNotices().length, 0);
+  }
+
+  // Stored state that does not match is reported, whatever PATCH answered.
+  const broken = [
+    (patch) => { const next = clone(patch); delete next.config.chats.copy.freeContext; store = { ...store, ...next }; },
+    (patch) => { const next = clone(patch); next.config.chats.copy.glossary = ""; store = { ...store, ...next }; },
+    (patch) => { const next = clone(patch); delete next.config.chats.taken; store = { ...store, ...next }; },
+    () => {},
+  ];
+  for (const breakage of broken) {
+    reset();
+    apply = breakage;
+    reply = () => ({ config: api.normalizeStoredConfig({ chats: { source: {}, copy: {}, taken: {} } }) });
+    await branch("source", "copy");
+    assert.equal(branchNotices().length, 1);
+    clearNotices();
+  }
+  reset();
+  apply = () => { throw new Error("storage unavailable"); };
+  await branch("source", "copy");
+  assert.equal(branchNotices().length, 1);
+
+  // The notice outlives another translation error and a screen that drops it, until closed.
+  const [notice] = branchNotices();
+  api.showTranslationLimitError("다른 오류");
+  assert.equal(notice.isConnected, true);
+  notice.remove();
+  api.keepBranchCopyNotice();
+  assert.equal(notice.isConnected, true);
+  notice.children[1].listeners.click();
+  api.keepBranchCopyNotice();
+  assert.equal(notice.isConnected, false);
+  assert.match(source, /chatPoll = marinara\.setInterval\(\(\) => \{\s*keepBranchCopyNotice\(\);/);
+
+  document.createElement = realCreate;
+  document.body = realBody;
+}
+console.log("Branch chat scope copy checks passed.");

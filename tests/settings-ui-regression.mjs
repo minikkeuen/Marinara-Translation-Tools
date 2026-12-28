@@ -386,3 +386,39 @@ console.log("Shared glossary storage recovery, import race and save handler chec
 
 }
 console.log("Native empty-chat glossary request lifecycle checks passed.");
+
+// Branching copies the source chat's saved scope to the new chat ID.
+{
+  let store = { config: api.normalizeStoredConfig({ chats: { source: { glossary: "A = 가", freeContext: "keep", freeContextEnabled: true }, taken: { glossary: "T = 티" } } }) };
+  let writes = 0;
+  box.marinara.storage.get = async () => store;
+  box.marinara.storage.patch = async patch => { writes++; store = { ...store, ...patch }; return store; };
+  let payload, ok = true, requests = 0;
+  box.transport = async () => { requests++; return { ok, clone: () => ({ json: async () => payload }) }; };
+  const branch = async (from, to) => {
+    payload = { id: to };
+    const response = await api.routedFetch(`/api/chats/${from}/branch`, { method: "POST", body: "{}" });
+    assert.equal(response.ok, ok);
+  };
+  await branch("source", "copy");
+  assert.deepEqual(store.config.chats.copy, store.config.chats.source);
+  assert.equal(store.config.chats.taken.glossary, "T = 티");
+  assert.equal(writes, 1);
+  await branch("source", "copy");
+  await branch("source", "taken");
+  await branch("unset", "plain");
+  ok = false;
+  await branch("source", "failed");
+  assert.equal(writes, 1);
+  assert.equal(store.config.chats.plain, undefined);
+  assert.equal(store.config.chats.failed, undefined);
+  ok = true;
+  box.marinara.storage.patch = async () => { throw new Error("storage unavailable"); };
+  const body = document.body;
+  document.body = null;
+  await branch("source", "unsaved");
+  document.body = body;
+  assert.equal(store.config.chats.unsaved, undefined);
+  assert.equal(requests, 6);
+}
+console.log("Branch chat scope copy checks passed.");

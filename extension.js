@@ -606,6 +606,22 @@
     return operation;
   }
 
+  // 분기는 새 채팅 ID를 받으므로, 채팅별 번역 설정이 있으면 새 ID에도 둔다.
+  function copyBranchScope(fromId, toId) {
+    const operation = configWriteQueue.catch(() => undefined).then(async () => {
+      const storage = await marinara.storage.get();
+      const current = normalizeStoredConfig(storage?.config ?? storedConfig);
+      if (!Object.hasOwn(current.chats, fromId) || Object.hasOwn(current.chats, toId)) return false;
+      const next = normalizeStoredConfig({ ...current, chats: { ...current.chats, [toId]: { ...current.chats[fromId] } } });
+      const saved = await marinara.storage.patch({ config: next });
+      storedConfig = normalizeStoredConfig(saved?.config ?? next);
+      if (!Object.hasOwn(storedConfig.chats, toId)) throw new Error("분기 번역 설정이 저장되지 않았습니다.");
+      return true;
+    });
+    configWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
   const pendingNewGlossaries = new Map();
 
   async function finishNewGlossary(id) {
@@ -640,6 +656,20 @@
         } catch (error) {
           marinara.log.warn("신규 채팅 단어장 불러오기 실패", error);
           showTranslationLimitError("채팅은 생성됐지만 단어장을 불러오지 못했습니다. 채팅 설정에서 직접 불러와 주세요.");
+        }
+      }
+      return response;
+    }
+    const branchSource = sameOrigin && method === "POST" && pathname.match(/^\/api\/chats\/([^/]+)\/branch$/);
+    if (branchSource) {
+      const response = await originalFetch.call(window, input, init);
+      if (response.ok) {
+        try {
+          const chat = await response.clone().json();
+          if (typeof chat?.id === "string" && chat.id) await copyBranchScope(decodeURIComponent(branchSource[1]), chat.id);
+        } catch (error) {
+          marinara.log.warn("분기 번역 설정 복사 실패", error);
+          showTranslationLimitError("분기는 만들었지만 번역 설정을 복사하지 못했습니다. 새 분기의 채팅 설정을 확인해 주세요.");
         }
       }
       return response;
